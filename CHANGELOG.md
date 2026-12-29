@@ -19,6 +19,40 @@
   en el filtro, el menú contextual y el CSV.
 - En Hosts, las columnas de intervalos pasan al final de la tabla.
 
+### Funciones
+- **Conexiones periódicas**: columna *Regularidad* en Hosts, que señala los destinos a los que se llama a
+  intervalos regulares, y término `periodico` en el filtro.
+- **Editor (firma digital)** de cada ejecutable en Windows, comprobado en local, incluidas las firmas por
+  catálogo; **proceso padre**, y **servicios** que contiene cada `svchost.exe`.
+- **Reglas y alertas**: pestaña nueva para avisar con cualquier filtro, silenciar avisos o guardar filtros, con
+  registro de las alertas de la sesión. Menú *Filtros* junto al cuadro de búsqueda.
+- El filtro admite `firma:`, `padre:` y valores exactos con `=` (`ip:=1.2.3.4`).
+- **Filtro por campos**: `proc:`, `pid:`, `ip:`, `puerto:`, `host:`, `servicio:`, `estado:`, `org:`,
+  `pais:`, `ruta:` y `proto:`, combinables con texto libre, exclusiones (`-estado:TIME_WAIT`) y
+  términos literales entre comillas.
+- **Aviso de IPs y ejecutables maliciosos**: mensaje en la barra de estado y, si la ventana está en
+  segundo plano o minimizada, aviso en la barra de tareas.
+- Atajos `Ctrl+1` a `Ctrl+5` para cambiar de pestaña y `Ctrl+C` (o *Copiar fila*) para copiar la
+  conexión seleccionada.
+
+### Rendimiento
+- En reposo solo se redibuja cuando hay datos o eventos, y como mínimo una vez por segundo.
+- Nombre, reputación y veredicto se calculan una vez por host y proceso, no por cada conexión, y los
+  registros de eventos solo cuando se ven.
+- Las gráficas dibujan solo la ventana visible y agrupan las muestras conservando los picos.
+- Solo se cargan los iconos que se usan: menos memoria.
+- La memoria ya no crece sin límite en sesiones largas: se olvidan los hosts y procesos inactivos más
+  antiguos a partir de 5000 y 2000.
+- La caché de VirusTotal se guarda sin bloquear la interfaz.
+
+### Correcciones
+- La ventana de 1 hora solo mostraba 15 minutos con muestreo de 0,25 s.
+- En Windows se perdían los muestreos mientras se arrastraba la ventana.
+- Con la reputación desactivada se descargaban igualmente las listas al arrancar, y al activarla
+  podían tardar hasta 10 minutos en descargarse.
+- Los nombres y organizaciones que fallaban (p. ej. sin red) no se volvían a consultar.
+- Los archivos de caché se escriben de forma atómica: cerrar el programa a medias no los corrompe.
+
 ### Compilación
 - El ejecutable se genera en `build/Release` en lugar de en la raíz del proyecto.
 

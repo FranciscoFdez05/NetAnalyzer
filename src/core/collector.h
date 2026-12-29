@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -50,7 +51,9 @@ public:
     void setPaused(bool paused);
     bool paused() const { return paused_; }
     void refreshNow();
-    bool take(Snapshot& out);  // true si había una instantánea nueva
+    // Siguiente instantánea sin procesar, en orden; false si no quedan.
+    bool take(Snapshot& out);
+    bool hasPending();
     const char* sourceName() const { return collector_->name(); }
 
 private:
@@ -65,6 +68,8 @@ private:
     bool wake_ = false;
     std::atomic<double> interval_{1.0};
     std::atomic<bool> paused_{false};
-    Snapshot pending_;
-    bool hasPending_ = false;
+    // Cola y no solo la última: en Windows la interfaz se detiene mientras se arrastra la ventana, y sin
+    // cola se perderían las conexiones cortas de ese rato.
+    static constexpr size_t kMaxPending = 240;
+    std::deque<Snapshot> pending_;
 };

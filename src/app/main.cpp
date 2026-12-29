@@ -22,6 +22,7 @@
 #include "app/app.h"
 #include "core/http.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 #include "implot.h"
@@ -136,7 +137,10 @@ void applyTheme(float scale) {
 void loadFonts(float px, float rasterScale, AppFonts& out) {
     static const ImWchar ranges[] = {0x0020, 0x00FF, 0x0100, 0x017F, 0x2013, 0x2026, 0x2190, 0x21FF, 0x2265, 0x2265,
                                      0x25CF, 0x25CF, 0};
-    static const ImWchar iconRanges[] = {0xE700, 0xF8B3, 0};
+    // Solo los iconos que se usan (ICON_* en app.cpp): el rango completo son miles de glifos, y rasterizarlos
+    // retrasaba el arranque y ocupaba una textura enorme.
+    static const ImWchar iconRanges[] = {0xE721, 0xE721, 0xE72C, 0xE72C, 0xE768, 0xE769, 0xE777, 0xE777,
+                                         0xE896, 0xE896, 0xEA18, 0xEA18, 0};
     struct Family { const char* regular; const char* semibold; };
     const Family families[] = {
 #if defined(_WIN32)
@@ -278,7 +282,7 @@ void setWindowIcon(GLFWwindow* win) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    int startTab = -1;  // --tab=0..3 abre directamente en esa pestaña
+    int startTab = -1;  // --tab=0..4 abre directamente en esa pestaña
     for (int i = 1; i < argc; ++i)
         if (std::strncmp(argv[i], "--tab=", 6) == 0) startTab = std::atoi(argv[i] + 6);
 #ifdef _WIN32
@@ -368,19 +372,32 @@ int main(int argc, char** argv) {
     httpInit();
     VirusTotal* vt = new VirusTotal();  // mismo motivo: puede haber una petición HTTPS en curso al salir
     Reputation* rep = new Reputation();
+    ProcInfo* procInfo = new ProcInfo();
     {
         CollectorThread collector([] { glfwPostEmptyEvent(); });  // despierta la interfaz al llegar datos
-        App app(collector, *resolver, *vt, *rep);
+        App app(collector, *resolver, *vt, *rep, *procInfo);
         app.scale = layoutScale;
         app.fonts = fonts;
-        if (startTab >= 0 && startTab <= 3) app.selectTab(startTab);
+        if (startTab >= 0 && startTab <= 4) app.selectTab(startTab);
 
-        double lastInput = 0, lastFrame = 0;
+        // Aviso en la barra de tareas si aparece algo malicioso con la ventana en segundo plano.
+        app.onAlert = [win] {
+            if (!glfwGetWindowAttrib(win, GLFW_FOCUSED)) glfwRequestWindowAttention(win);
+        };
+
+        // Redimensionar o descubrir la ventana obliga a redibujar aunque no haya datos nuevos.
+        static bool damaged = true;
+        glfwSetWindowRefreshCallback(win, [](GLFWwindow*) { damaged = true; });
+        glfwSetFramebufferSizeCallback(win, [](GLFWwindow*, int, int) { damaged = true; });
+
+        const ImGuiContext& ctx = *ImGui::GetCurrentContext();
+        double lastInput = glfwGetTime(), lastFrame = 0;
         while (!glfwWindowShouldClose(win)) {
-            // Con interacción reciente se dibuja a ~60 fps (durmiendo entre frames, sin depender
-            // del vsync del driver, que en algunos equipos hace espera activa); en reposo se
-            // espera a eventos o a datos nuevos, así la CPU queda casi a cero.
-            if (glfwGetTime() - lastInput < 1.5) {
+            // Tras una interacción se dibuja a ~60 fps (durmiendo entre frames, sin depender del vsync
+            // del driver, que en algunos equipos hace espera activa). En reposo solo se dibuja cuando
+            // hay eventos o datos nuevos, y como mínimo una vez por segundo (duraciones, avisos).
+            const bool interactive = glfwGetTime() - lastInput < 0.6;
+            if (interactive) {
                 // Los eventos de ratón despiertan la espera antes de tiempo: se sigue esperando
                 // (procesando eventos) hasta que toque el siguiente frame.
                 const double deadline = lastFrame + 1.0 / 60.0;
@@ -392,21 +409,29 @@ int main(int argc, char** argv) {
             }
 
             if (glfwGetWindowAttrib(win, GLFW_ICONIFIED)) {
-                app.poll();  // las estadísticas siguen acumulándose minimizado
+                app.background();  // las estadísticas y alertas siguen funcionando minimizado
                 glfwWaitEventsTimeout(0.5);
+                damaged = true;
                 continue;
             }
+
+            // Los callbacks del backend encolan aquí ratón, teclado y foco.
+            const bool input = ctx.InputEventsQueue.Size > 0;
+            if (input) lastInput = glfwGetTime();
+            // Con un campo de texto activo, lo justo para que parpadee el cursor.
+            const double idlePeriod = io.WantTextInput ? 0.2 : 1.0;
+            if (!interactive && !input && !damaged && !app.needsFrame() && glfwGetTime() - lastFrame < idlePeriod)
+                continue;
+            damaged = false;
 
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplGlfw_NewFrame();
             ImGui::NewFrame();
-            // El movimiento del ratón solo cuenta si está sobre la ventana: con la ventana
-            // enfocada, GLFW reporta la posición aunque el ratón esté en otro monitor.
-            const bool hovered = glfwGetWindowAttrib(win, GLFW_HOVERED) != 0;
-            if ((hovered && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0 || io.MouseWheel != 0 ||
-                             io.MouseWheelH != 0)) ||
-                ImGui::IsAnyMouseDown() || io.InputQueueCharacters.Size > 0 || ImGui::IsAnyItemActive())
-                lastInput = glfwGetTime();
+            // Botón o tecla mantenidos (arrastres, repetición de teclas): sin eventos nuevos, pero activo.
+            bool held = ImGui::IsAnyMouseDown();
+            for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END && !held; ++k)
+                held = ImGui::IsKeyDown(ImGuiKey(k));
+            if (held) lastInput = glfwGetTime();
 
             app.frame();
 

@@ -18,6 +18,7 @@ namespace {
 
 constexpr double kIpTtl = 24 * 3600.0;
 constexpr double kFileTtl = 7 * 24 * 3600.0;
+constexpr double kForget = 30 * 24 * 3600.0;  // resultados más viejos no se recuperan del disco
 constexpr double kErrorRetry = 10 * 60.0;
 const char* kHost = "www.virustotal.com";
 
@@ -211,7 +212,8 @@ void VirusTotal::recheckProcess(int pid, const std::string& name) {
 void VirusTotal::clearCache() {
     std::lock_guard<std::mutex> lk(mutex_);
     results_.clear();
-    save();
+    saveDirty_ = true;
+    cv_.notify_all();
     ++generation_;
 }
 
@@ -242,7 +244,7 @@ std::string VirusTotal::hashFor(const std::string& path) {
     if (!sha.empty()) {
         std::lock_guard<std::mutex> lk(mutex_);
         hashCache_[key] = sha;
-        hashesDirty_ = true;
+        saveDirty_ = true;
     }
     return sha;
 }
@@ -258,6 +260,16 @@ void VirusTotal::rollDay() {
 void VirusTotal::run() {
     std::unique_lock<std::mutex> lk(mutex_);
     for (;;) {
+        // 0) Guardar cambios. El disco puede tardar: fuera del mutex para no congelar la interfaz.
+        if (saveDirty_ && (!enabled_ || procQueue_.empty())) {
+            saveDirty_ = false;
+            const std::string text = serialize();
+            lk.unlock();
+            writeFileAtomic(cachePath_, text);
+            lk.lock();
+            continue;
+        }
+
         // 1) Procesos pendientes: ruta + SHA-256 (local, sin red ni límite de ritmo).
         if (enabled_ && !procQueue_.empty()) {
             const ProcKey k = procQueue_.front();
@@ -274,10 +286,6 @@ void VirusTotal::run() {
                 const std::string key = "file:" + sha;
                 auto it = results_.find(key);
                 if (it == results_.end() || !fresh(key, it->second)) enqueueNet(key, false);
-            }
-            if (procQueue_.empty() && hashesDirty_) {  // lote terminado: guarda los hashes nuevos
-                save();
-                hashesDirty_ = false;
             }
             ++generation_;
             continue;
@@ -349,7 +357,7 @@ void VirusTotal::run() {
                 else if (!err.empty()) error_ = err;
                 else error_.clear();
                 results_[key] = r;
-                save();
+                saveDirty_ = true;
             }
             ++generation_;
             continue;
@@ -385,6 +393,7 @@ void VirusTotal::load() {
             VtResult r;
             r.st = v[1] == "found" ? VtResult::St::Done : VtResult::St::NotFound;
             r.ts = std::stod(v[2]);
+            if (nowSeconds() - r.ts > kForget) continue;
             r.malicious = std::stoi(v[3]);
             r.suspicious = std::stoi(v[4]);
             r.harmless = std::stoi(v[5]);
@@ -398,9 +407,8 @@ void VirusTotal::load() {
     }
 }
 
-void VirusTotal::save() const {
-    std::ofstream f(std::filesystem::u8path(cachePath_), std::ios::trunc);
-    if (!f) return;
+std::string VirusTotal::serialize() const {
+    std::ostringstream f;
     f << "#quota\t" << day_ << '\t' << usedToday_ << '\n';
     for (const auto& [key, sha] : hashCache_) f << "#hash\t" << key << '\t' << sha << '\n';
     for (const auto& [key, r] : results_) {
@@ -409,4 +417,5 @@ void VirusTotal::save() const {
           << r.malicious << '\t' << r.suspicious << '\t' << r.harmless << '\t' << r.undetected << '\t' << r.owner
           << '\t' << r.country << '\n';
     }
+    return f.str();
 }

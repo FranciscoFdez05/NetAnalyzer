@@ -139,6 +139,10 @@ private:
         if (missing || now - lastSnapshot_ > 10000) {
             snapshotProcesses();
             lastSnapshot_ = now;
+            // Sockets de procesos ya terminados: se anotan sin nombre para no repetir la instantánea
+            // de procesos (lo más caro) en cada muestreo mientras sigan en la tabla.
+            for (const Conn& c : conns)
+                if (c.pid > 4) names_.try_emplace(c.pid);
         }
         for (Conn& c : conns) {
             if (c.pid == 0) c.pname = "System Idle";

@@ -36,31 +36,33 @@ void CollectorThread::refreshNow() {
 
 bool CollectorThread::take(Snapshot& out) {
     std::lock_guard<std::mutex> lk(mutex_);
-    if (!hasPending_) return false;
-    out = std::move(pending_);
-    pending_ = Snapshot{};
-    hasPending_ = false;
+    if (pending_.empty()) return false;
+    out = std::move(pending_.front());
+    pending_.pop_front();
     return true;
+}
+
+bool CollectorThread::hasPending() {
+    std::lock_guard<std::mutex> lk(mutex_);
+    return !pending_.empty();
 }
 
 void CollectorThread::run() {
     using clock = std::chrono::steady_clock;
-    std::vector<Conn> buf;
+    size_t lastCount = 0;
     for (;;) {
         const auto started = clock::now();
         if (!paused_) {
             Snapshot snap;
-            buf.clear();
-            if (!collector_->collect(buf, snap.error)) buf.clear();
-            for (Conn& c : buf) c.finalize();
-            snap.conns.swap(buf);
+            snap.conns.reserve(lastCount + 32);
+            if (!collector_->collect(snap.conns, snap.error)) snap.conns.clear();
+            lastCount = snap.conns.size();
             snap.ts = nowSeconds();
             snap.ms = std::chrono::duration<double, std::milli>(clock::now() - started).count();
             {
-                // Si la interfaz no recogió la anterior, se sustituye: siempre gana la más reciente.
                 std::lock_guard<std::mutex> lk(mutex_);
-                pending_ = std::move(snap);
-                hasPending_ = true;
+                pending_.push_back(std::move(snap));
+                if (pending_.size() > kMaxPending) pending_.pop_front();
             }
             if (onData_) onData_();
         }

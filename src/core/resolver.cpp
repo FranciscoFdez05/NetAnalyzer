@@ -13,6 +13,9 @@
 #include <sys/socket.h>
 #endif
 
+// Sin red (o recién conectada una VPN) el DNS falla: se vuelve a probar pasado un rato.
+static constexpr double kRetryEmpty = 10 * 60.0;
+
 // getnameinfo puede tardar varios segundos y no se puede cancelar, así que los hilos van
 // separados (detach) y el Resolver debe vivir hasta que termine el proceso (ver main.cpp).
 Resolver::Resolver(int workers) {
@@ -35,7 +38,9 @@ std::string Resolver::name(const IpAddr& ip) {
     if (ip.isUnspecified()) return {};
     std::lock_guard<std::mutex> lk(mutex_);
     if (auto it = dns_.find(ip); it != dns_.end()) return it->second;
-    if (auto it = ptr_.find(ip); it != ptr_.end()) return it->second;
+    if (auto it = ptr_.find(ip); it != ptr_.end() &&
+                                     (!it->second.name.empty() || nowSeconds() < it->second.retryAt))
+        return it->second.name;
     if (enabled && pending_.insert(ip).second) {
         queue_.push_back(ip);
         cv_.notify_one();
@@ -76,9 +81,9 @@ void Resolver::worker() {
                 result = host;
         }
         std::lock_guard<std::mutex> lk(mutex_);
-        ptr_[ip] = result;
-        pending_.erase(ip);
         if (!result.empty()) ++generation_;
+        ptr_[ip] = {std::move(result), nowSeconds() + kRetryEmpty};
+        pending_.erase(ip);
     }
 }
 
@@ -111,7 +116,7 @@ void Resolver::dnsCacheLoop() {
     for (;;) {
         std::unordered_map<IpAddr, std::string, IpAddrHash> found;
         DnsCacheEntry* head = nullptr;
-        if (getTable(&head) && head) {
+        if (enabled && getTable(&head) && head) {
             for (DnsCacheEntry* e = head; e;) {
                 if (e->name && (e->type == DNS_TYPE_A || e->type == DNS_TYPE_AAAA)) {
                     PDNS_RECORD rec = nullptr;

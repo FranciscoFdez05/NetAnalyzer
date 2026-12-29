@@ -1,42 +1,53 @@
 #include "core/tracker.h"
 
 #include <algorithm>
+#include <cmath>
 
 int HostStats::ratePerMin(double now) const {
-    int n = 0;
-    for (auto it = opens.rbegin(); it != opens.rend() && now - *it <= 60.0; ++it) ++n;
-    return n;
+    // `opens` está en orden cronológico: búsqueda binaria (se llama al ordenar y en cada fila visible).
+    return int(opens.end() - std::lower_bound(opens.begin(), opens.end(), now - 60.0));
 }
 
-void Tracker::reset() { *this = Tracker(); }
+void Tracker::reset() {
+    const double sampling = sampling_;
+    *this = Tracker();
+    sampling_ = sampling;
+}
+
+void Tracker::setSampling(double seconds, double now) {
+    if (seconds < sampling_) beaconFrom_ = now;
+    sampling_ = seconds;
+}
 
 int Tracker::update(std::vector<Conn>& conns, double now) {
     const bool baseline = !baselineDone_;
-    std::unordered_set<ConnKey, ConnKeyHash> seen;
-    seen.reserve(conns.size() * 2);
+    ++tick_;
     int newTcp = 0, newUdp = 0, nEvents = 0;
 
     for (Conn& c : conns) {
         ConnKey k = keyOf(c);
-        if (!seen.insert(k).second) continue;  // duplicados (p. ej. sockets compartidos)
-        auto it = live.find(k);
-        if (it == live.end() || it->second.st == LiveConn::St::Closed) {
-            LiveConn lc;
+        auto [it, inserted] = live.try_emplace(k);
+        if (!inserted && it->second.seenTick == tick_) continue;  // duplicados (p. ej. sockets compartidos)
+        if (inserted || it->second.st == LiveConn::St::Closed) {
+            if (c.lstr.empty()) c.finalize();  // el texto de las IPs solo se genera para sockets nuevos
+            LiveConn& lc = it->second;
+            lc = LiveConn{};
             lc.c = c;
             lc.firstSeen = lc.lastSeen = now;
             lc.st = baseline ? LiveConn::St::Active : LiveConn::St::New;
             lc.baseline = baseline;
-            live[k] = std::move(lc);
+            lc.seenTick = tick_;
             if (open(c, now, baseline)) {
                 ++nEvents;
                 (c.proto == Proto::TCP ? newTcp : newUdp)++;
             }
         } else {
             LiveConn& lc = it->second;
+            lc.seenTick = tick_;
             lc.c.status = c.status;
             if (c.pid > 0 || lc.c.pid <= 0) {  // conserva el dueño original si pasa a PID 0 (TIME_WAIT)
                 lc.c.pid = c.pid;
-                if (!c.pname.empty()) lc.c.pname = c.pname;
+                if (!c.pname.empty() && lc.c.pname != c.pname) lc.c.pname = c.pname;
             }
             lc.lastSeen = now;
             if (lc.st == LiveConn::St::New && now - lc.firstSeen >= highlight) lc.st = LiveConn::St::Active;
@@ -45,7 +56,7 @@ int Tracker::update(std::vector<Conn>& conns, double now) {
 
     for (auto it = live.begin(); it != live.end();) {
         LiveConn& lc = it->second;
-        if (seen.count(it->first)) {
+        if (lc.seenTick == tick_) {
             ++it;
         } else if (lc.st != LiveConn::St::Closed) {
             lc.st = LiveConn::St::Closed;
@@ -61,15 +72,14 @@ int Tracker::update(std::vector<Conn>& conns, double now) {
     }
 
     recount(now);
+    prune();
 
     const double dt = lastTs_ > 0 ? now - lastTs_ : 0;
-    Sample s{now, newTcp, newUdp, dt > 0 ? newTcp / dt : 0, dt > 0 ? newUdp / dt : 0, 0, 0};
-    for (auto& [pid, p] : procs) {
-        s.activeTcp += p.activeTcp;
-        s.activeUdp += p.activeUdp;
-    }
+    Sample s{now, newTcp, newUdp, dt > 0 ? newTcp / dt : 0, dt > 0 ? newUdp / dt : 0, activeTcp, activeUdp};
     timeline.push_back(s);
-    if (timeline.size() > kMaxSamples) timeline.pop_front();
+    // Por tiempo y no por número de muestras: con muestreo rápido la ventana de 1 hora también se llena.
+    while (timeline.size() > kMaxSamples || (timeline.size() > 2 && timeline[1].ts < now - kTimelineSpan))
+        timeline.pop_front();
     lastTs_ = now;
     baselineDone_ = true;
     return nEvents;
@@ -78,7 +88,7 @@ int Tracker::update(std::vector<Conn>& conns, double now) {
 ProcStats& Tracker::proc(const Conn& c) {
     ProcStats& p = procs[c.pid];
     p.pid = c.pid;
-    if (!c.pname.empty()) p.name = c.pname;
+    if (!c.pname.empty() && p.name != c.pname) p.name = c.pname;
     return p;
 }
 
@@ -150,6 +160,8 @@ bool Tracker::open(const Conn& c, double now, bool baseline) {
             }
             h->opens.push_back(now);
             if (h->opens.size() > kMaxHistory) h->opens.pop_front();
+            if (h->scope != Scope::Loopback)
+                h->beacon = detectBeacon(h->opens, beaconFrom_, std::max(5.0, sampling_ * 5));
         }
     }
     if (baseline) return false;  // lo que ya existía al arrancar no es un evento
@@ -207,4 +219,61 @@ void Tracker::recount(double now) {
         ++it->second.active;
         (c.proto == Proto::TCP ? it->second.activeTcp : it->second.activeUdp)++;
     }
+    activeTcp = activeUdp = activeHosts = activeProcs = 0;
+    for (const auto& [ip, h] : hosts) activeHosts += h.active > 0;
+    for (const auto& [pid, p] : procs) {
+        activeTcp += p.activeTcp;
+        activeUdp += p.activeUdp;
+        activeProcs += p.activeTcp + p.activeUdp > 0;
+    }
+}
+
+// Si el mapa supera `max`, elimina los inactivos más antiguos hasta dejarlo al 90 %.
+template <typename Map, typename Active>
+static void pruneOldest(Map& map, size_t max, Active active) {
+    if (map.size() <= max) return;
+    std::vector<std::pair<double, typename Map::key_type>> idle;
+    for (const auto& [key, v] : map)
+        if (!active(v)) idle.push_back({v.lastSeen, key});
+    const size_t n = std::min(idle.size(), map.size() - max * 9 / 10);
+    std::partial_sort(idle.begin(), idle.begin() + std::ptrdiff_t(n), idle.end());
+    for (size_t i = 0; i < n; ++i) map.erase(idle[i].second);
+}
+
+void Tracker::prune() {
+    pruneOldest(hosts, kMaxHosts, [](const HostStats& h) { return h.active > 0; });
+    pruneOldest(procs, kMaxProcs, [](const ProcStats& p) { return p.activeTcp + p.activeUdp > 0; });
+}
+
+Series buildSeries(const std::deque<Sample>& timeline, double from, double to, size_t maxPoints) {
+    Series out;
+    auto it = std::lower_bound(timeline.begin(), timeline.end(), from,
+                               [](const Sample& s, double t) { return s.ts < t; });
+    if (it != timeline.begin()) --it;
+    const size_t n = size_t(timeline.end() - it);
+    const double width = n > maxPoints && to > from ? (to - from) / double(maxPoints) : 0;
+    double bucket = 0;
+    for (; it != timeline.end(); ++it) {
+        const Sample& s = *it;
+        const double b = width > 0 ? std::floor(s.ts / width) : 0;  // tramos fijos: la gráfica no "tiembla"
+        if (width <= 0 || out.ts.empty() || b != bucket) {
+            bucket = b;
+            out.ts.push_back(s.ts);
+            out.rateTcp.push_back(s.rateTcp);
+            out.rateUdp.push_back(s.rateUdp);
+            out.activeTcp.push_back(s.activeTcp);
+            out.activeUdp.push_back(s.activeUdp);
+        } else {
+            out.ts.back() = s.ts;
+            out.rateTcp.back() = std::max(out.rateTcp.back(), s.rateTcp);
+            out.rateUdp.back() = std::max(out.rateUdp.back(), s.rateUdp);
+            out.activeTcp.back() = std::max(out.activeTcp.back(), double(s.activeTcp));
+            out.activeUdp.back() = std::max(out.activeUdp.back(), double(s.activeUdp));
+        }
+        if (s.ts >= from) {
+            out.maxRate = std::max({out.maxRate, s.rateTcp, s.rateUdp});
+            out.maxActive = std::max({out.maxActive, double(s.activeTcp), double(s.activeUdp)});
+        }
+    }
+    return out;
 }

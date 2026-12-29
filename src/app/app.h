@@ -2,14 +2,21 @@
 // llegan del hilo recolector y se procesan aquí, así no hace falta bloquear nada.
 #pragma once
 
+#include <deque>
+#include <functional>
+#include <map>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
 #include "core/collector.h"
+#include "core/filter.h"
+#include "core/procinfo.h"
 #include "core/reputation.h"
 #include "core/resolver.h"
+#include "core/rules.h"
 #include "core/tracker.h"
 #include "core/virustotal.h"
 
@@ -42,31 +49,56 @@ public:
         char vtKey[128] = {};
         int vtPerMinute = 4;       // límites del plan gratuito
         int vtPerDay = 500;
+        std::vector<Rule> rules;
     };
 
-    App(CollectorThread& collector, Resolver& resolver, VirusTotal& vt, Reputation& rep);
+    App(CollectorThread& collector, Resolver& resolver, VirusTotal& vt, Reputation& rep, ProcInfo& procInfo);
 
-    void poll();   // recoge datos nuevos (se llama también con la ventana minimizada)
+    void background();         // con la ventana minimizada: acumula datos y vigila las alertas
+    bool needsFrame() const;   // hay datos nuevos que dibujar
     void frame();  // dibuja la interfaz completa
     void selectTab(int tab) { pendingTab_ = tab; }
 
     Settings settings;
     AppFonts fonts;
     float scale = 1.0f;
+    std::function<void()> onAlert;  // aparece una IP o un ejecutable malicioso
 
 private:
-    struct ConnRow { LiveConn* lc; std::string host, hay; VtResult vtIp, vtProc; RepResult rep; std::string path; };
-    struct HostRow { HostStats* h; std::string name, hay; VtResult vt; RepResult rep; };
-    struct ProcRow { ProcStats* p; std::string hay; VtResult vt; std::string path; };
-    struct EventRow { const ConnEvent* e; std::string host; };
+    // Lo que se sabe de cada IP y proceso. Se calcula una vez y lo comparten todas las filas (cientos de
+    // conexiones suelen ir a unas decenas de hosts); se descarta cuando llega información nueva.
+    struct HostIntel { std::string name; VtResult vt; RepResult rep; };
+    struct ProcIntel { VtResult vt; std::string path; ProcDetails d; };
+    struct ConnRow { LiveConn* lc; const HostIntel* host; const ProcIntel* proc; bool ruled; };  // ruled: la marca una regla
+    struct HostRow { HostStats* h; const HostIntel* info; };
+    struct ProcRow { ProcStats* p; const ProcIntel* info; };
+    struct EventRow { const ConnEvent* e; const std::string* host; };
+    struct AlertEntry { double ts; bool malicious; std::string source, text, filter; };
     struct SortState { int col; bool asc; bool dirty = true; };
 
     void registerSettings();
     void settingsChanged();
+    void poll();
     void rebuildViews();
-    void rebuildSeries();
+    void rebuildSparks();
+    void ensureEventRows();
+    void ensureHostEventRows();
+    const HostIntel& hostIntel(const IpAddr& ip, const std::string& ipStr);
+    const ProcIntel& procIntel(int pid, const std::string& name);
+    void alert(const std::string& key, bool malicious, const std::string& source, const std::string& text,
+               const std::string& filter);
+    // Rellenan hay_ con los datos de una fila para pasarla por un filtro o una regla.
+    void fillConn(const Conn& c, const HostIntel& host, const ProcIntel& proc);
+    void fillProc(const ProcStats& p, const ProcIntel& info);
+    bool muted(const Rule& r, const HostStats& h, const HostIntel& info);
+    bool mutedHost(const HostStats& h, const HostIntel& info);
+    bool mutedRow() const;  // con hay_ ya relleno
+    bool hasRules(Rule::Action a) const;
+    void evalRules(const LiveConn& lc, const HostIntel& host, const ProcIntel& proc, double now, bool& ruled);
+    void editRule(int index, const Rule& r);  // index -1: nueva
+    std::string connText(const Conn& c);
+    void copySelectedConn();
     bool passConn(const Conn& c) const;
-    bool matchFilter(const std::string& hay) const;
     void setFilter(const std::string& text);
     void parseFilter();
     void toast(const std::string& msg, bool error = false);
@@ -89,11 +121,15 @@ private:
     void drawHostDetail();
     void drawProcesses();
     void drawActivity();
+    void drawRules();
+    void drawFiltersButton();
+    void drawRuleEditor();
     void drawEventsTable(const char* id, const std::vector<EventRow>& rows, bool compact);
     void drawStatusBar();
     void drawModals();
-    void connMenu(const Conn& c, const std::string& host, const VtResult& vtProc, const std::string& path);
+    void connMenu(const Conn& c, const std::string& host, const ProcIntel& proc);
     void ipIntelMenu(const std::string& ip);
+    void muteMenu(const std::string& ip, const HostIntel& info);
     void vtProcMenu(int pid, const std::string& name, const VtResult& vt, const std::string& path);
     const std::string& exePath(int pid, const std::string& name);
     void drawVtSettings();
@@ -107,14 +143,30 @@ private:
     Resolver& resolver_;
     VirusTotal& vt_;
     Reputation& rep_;
+    ProcInfo& procInfo_;
     Tracker tracker_;
-    uint64_t lastVtGen_ = 0, lastRepGen_ = 0;
-    int vtAlerts_ = 0, vtMalicious_ = 0;
+    uint64_t lastVtGen_ = 0, lastRepGen_ = 0, lastProcGen_ = 0;
+    int vtAlerts_ = 0, vtMalicious_ = 0, ruleHits_ = 0;  // sin contar lo silenciado
     bool vtSettingsRequested_ = false;
     bool vtShowKey_ = false;
 
     char filter_[256] = {0};
-    std::vector<std::string> include_, exclude_;
+    Filter query_;
+    FilterRow hay_;  // reutilizado entre filas
+
+    std::unordered_map<IpAddr, HostIntel, IpAddrHash> hostIntel_;
+    std::map<std::pair<int, std::string>, ProcIntel> procIntel_;
+    bool intelStale_ = true;
+    double intelBuilt_ = 0;
+    std::unordered_set<std::string> alerted_;  // de lo que ya se avisó
+    static constexpr size_t kMaxAlertLog = 500, kMaxAlerted = 20000;
+    std::deque<AlertEntry> alertLog_;  // las más recientes, delante
+
+    // Editor de reglas
+    int ruleIndex_ = -1;
+    Rule ruleEdit_;
+    char ruleName_[128] = {0}, ruleText_[256] = {0};
+    bool ruleRequested_ = false;
 
     // Ruta del ejecutable por PID (con el nombre, por si el PID se reutiliza): abrir el proceso
     // en cada refresco sería caro.
@@ -122,11 +174,14 @@ private:
     std::vector<ConnRow> connRows_;
     std::vector<HostRow> hostRows_;
     std::vector<ProcRow> procRows_;
-    std::vector<EventRow> eventRows_, hostEventRows_;
+    std::vector<EventRow> eventRows_, hostEventRows_;  // solo se calculan si se ven (ensure*)
+    bool eventRowsReady_ = false, hostEventRowsReady_ = false;
     SortState connSort_, hostSort_, procSort_;
 
     // series para las gráficas
-    std::vector<double> tsSeries_, rateTcp_, rateUdp_, actTcp_, actUdp_;
+    Series series_;
+    double seriesTs_ = -1;  // muestreo y ventana con los que se calculó series_
+    int seriesSpan_ = -1;
     std::vector<float> sparkTcp_, sparkUdp_, sparkNew_;
     std::vector<std::string> barLabels_;
     std::vector<double> barValues_;

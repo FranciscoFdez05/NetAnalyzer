@@ -1,21 +1,25 @@
 # ---- núcleo (todo menos la interfaz): lo usan la aplicación y los tests
 add_library(netanalyzer_core STATIC
+  core/beacon.cpp
   core/collector.cpp
   core/common.cpp
+  core/filter.cpp
   core/http.cpp
+  core/procinfo.cpp
   core/reputation.cpp
   core/resolver.cpp
+  core/rules.cpp
   core/sha256.cpp
   core/tracker.cpp
   core/virustotal.cpp)
 
 # Recolector de sockets específico de cada SO.
 if(WIN32)
-  target_sources(netanalyzer_core PRIVATE platform/collector_win.cpp)
+  target_sources(netanalyzer_core PRIVATE platform/collector_win.cpp platform/procinfo_win.cpp)
 elseif(APPLE)
-  target_sources(netanalyzer_core PRIVATE platform/collector_macos.cpp)
+  target_sources(netanalyzer_core PRIVATE platform/collector_macos.cpp platform/procinfo_macos.cpp)
 else()
-  target_sources(netanalyzer_core PRIVATE platform/collector_linux.cpp)
+  target_sources(netanalyzer_core PRIVATE platform/collector_linux.cpp platform/procinfo_linux.cpp)
 endif()
 
 # Los includes se escriben relativos a src/: #include "core/common.h"
@@ -23,7 +27,8 @@ target_include_directories(netanalyzer_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(netanalyzer_core PUBLIC NETANALYZER_VERSION="${PROJECT_VERSION}")
 target_link_libraries(netanalyzer_core PUBLIC Threads::Threads PRIVATE nlohmann_json)
 if(WIN32)
-  target_link_libraries(netanalyzer_core PUBLIC iphlpapi ws2_32 dnsapi shell32 winhttp bcrypt)
+  target_link_libraries(netanalyzer_core PUBLIC iphlpapi ws2_32 dnsapi shell32 winhttp bcrypt
+                                                advapi32 crypt32 wintrust)
   target_compile_definitions(netanalyzer_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00
                                                      _CRT_SECURE_NO_WARNINGS)
 else()

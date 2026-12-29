@@ -36,7 +36,8 @@ private:
     bool stop_ = false;
     std::deque<IpAddr> queue_;
     std::unordered_set<IpAddr, IpAddrHash> pending_;
-    std::unordered_map<IpAddr, std::string, IpAddrHash> ptr_;
+    struct Ptr { std::string name; double retryAt = 0; };  // retryAt: solo si no se obtuvo nombre
+    std::unordered_map<IpAddr, Ptr, IpAddrHash> ptr_;
     std::unordered_map<IpAddr, std::string, IpAddrHash> dns_;
     std::atomic<uint64_t> generation_{0};
 };

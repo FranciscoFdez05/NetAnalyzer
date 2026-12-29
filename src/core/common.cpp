@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <filesystem>
+#include <fstream>
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -178,7 +180,25 @@ std::string baseDomain(const std::string& host) {
 }
 
 std::string toLower(std::string s) {
-    std::transform(s.begin(), s.end(), s.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::transform(s.begin(), s.end(), s.begin(), asciiLower);
     return s;
+}
+
+bool writeFileAtomic(const std::string& path, const std::string& content) {
+    const auto dst = std::filesystem::u8path(path), tmp = std::filesystem::u8path(path + ".tmp");
+    std::error_code ec;
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        f.write(content.data(), std::streamsize(content.size()));
+        f.close();
+        if (!f) {
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
+    }
+    std::filesystem::rename(tmp, dst, ec);
+    if (!ec) return true;
+    std::error_code ignored;
+    std::filesystem::remove(tmp, ignored);
+    return false;
 }

@@ -34,9 +34,12 @@ struct IpAddr {
 
 struct IpAddrHash {
     size_t operator()(const IpAddr& a) const noexcept {
-        uint64_t h = 1469598103934665603ull ^ a.family;
-        for (uint8_t x : a.b) h = (h ^ x) * 1099511628211ull;
-        return static_cast<size_t>(h);
+        uint64_t lo, hi;  // dos palabras de 64 bits en vez de byte a byte
+        std::memcpy(&lo, a.b.data(), 8);
+        std::memcpy(&hi, a.b.data() + 8, 8);
+        uint64_t h = (lo ^ a.family) * 0x9e3779b97f4a7c15ull;
+        h = (h ^ (h >> 32) ^ hi) * 0xbf58476d1ce4e5b9ull;
+        return static_cast<size_t>(h ^ (h >> 31));
     }
 };
 
@@ -97,4 +100,7 @@ std::string fmtAddr(const std::string& ip, uint16_t port, bool v6);
 const char* serviceName(uint16_t port, Proto p);
 const char* connService(const Conn& c);
 std::string baseDomain(const std::string& host);
+inline char asciiLower(char c) { return c >= 'A' && c <= 'Z' ? char(c + ('a' - 'A')) : c; }
 std::string toLower(std::string s);
+// Escribe en un temporal y lo renombra: si el programa se cierra a medias no se pierde el archivo anterior.
+bool writeFileAtomic(const std::string& path, const std::string& content);

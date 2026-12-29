@@ -27,6 +27,7 @@
 namespace {
 
 constexpr double kRefreshEvery = 6 * 3600.0;
+constexpr double kAsnRetry = 10 * 60.0;
 
 // Listas públicas descargables sin registro. Severidad: 2 = malicioso, 1 = sospechoso.
 struct SourceDef { const char* id; const char* name; const char* url; int severity; };
@@ -144,13 +145,20 @@ Reputation::Reputation() : cachePath_(cachePathFor(configFilePath())) {
 }
 
 void Reputation::setEnabled(bool enabled) {
-    enabled_ = enabled;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        enabled_ = enabled;
+        wakeLists_ = enabled;
+    }
     cv_.notify_all();
     ++generation_;
 }
 
 void Reputation::refreshNow() {
-    refreshRequested_ = true;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        refreshRequested_ = true;
+    }
     cv_.notify_all();
 }
 
@@ -179,7 +187,7 @@ RepResult Reputation::lookup(const IpAddr& ip) {
         std::lock_guard<std::mutex> lk(mutex_);
         lists = published_;
         auto it = asnCache_.find(ip);
-        if (it != asnCache_.end()) {
+        if (it != asnCache_.end() && (it->second.retryAt <= 0 || nowSeconds() < it->second.retryAt)) {
             r.asn = it->second.asn;
             r.org = it->second.org;
             r.country = it->second.country;
@@ -274,8 +282,13 @@ void Reputation::finalize(List& list) {
 void Reputation::publish() {
     auto copy = std::make_shared<std::vector<List>>();
     for (const List& l : lists_) {
-        List c = l;
-        c.raw.clear();  // la copia de consulta no necesita el texto original
+        List c;  // sin `raw`: la copia de consulta no necesita el texto original
+        c.id = l.id;
+        c.name = l.name;
+        c.severity = l.severity;
+        c.updated = l.updated;
+        c.v4 = l.v4;
+        c.v6 = l.v6;
         copy->push_back(std::move(c));
     }
     {
@@ -321,13 +334,13 @@ void Reputation::loadCache() {
 }
 
 void Reputation::saveCache() const {
-    std::ofstream f(std::filesystem::u8path(cachePath_), std::ios::trunc);
-    if (!f) return;
+    std::ostringstream f;
     for (const List& l : lists_) {
         if (l.updated <= 0) continue;
         f << "#list\t" << l.id << '\t' << std::fixed << l.updated << '\n';
         for (const std::string& e : l.raw) f << e << '\n';
     }
+    writeFileAtomic(cachePath_, f.str());
 }
 
 void Reputation::listsLoop() {
@@ -385,7 +398,8 @@ void Reputation::listsLoop() {
         }
         // Revisa cada 10 min si toca refrescar (o antes si se pide).
         std::unique_lock<std::mutex> lk(mutex_);
-        cv_.wait_for(lk, std::chrono::minutes(10), [this] { return refreshRequested_.load(); });
+        cv_.wait_for(lk, std::chrono::minutes(10), [this] { return refreshRequested_ || wakeLists_; });
+        wakeLists_ = false;
     }
 }
 
@@ -422,11 +436,14 @@ void Reputation::asnLoop() {
                 }
                 info.org = name;
             }
+        } else {
+            info.retryAt = nowSeconds() + kAsnRetry;
         }
+        const bool gotData = !info.asn.empty();
 
         lk.lock();
         asnCache_[ip] = std::move(info);
         asnPending_.erase(ip);
-        ++generation_;
+        if (gotData) ++generation_;
     }
 }

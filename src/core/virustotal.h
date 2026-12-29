@@ -68,7 +68,7 @@ private:
     std::string hashFor(const std::string& path);
     void rollDay();
     void load();
-    void save() const;
+    std::string serialize() const;
 
     mutable std::mutex mutex_;
     std::condition_variable cv_;
@@ -82,7 +82,7 @@ private:
     std::deque<std::string> netQueue_;
     std::unordered_set<std::string> inNet_;
     std::unordered_map<std::string, std::string> hashCache_;  // ruta|tamaño|fecha -> sha256 (persistente)
-    bool hashesDirty_ = false;
+    bool saveDirty_ = false;  // el hilo de trabajo guarda la caché sin retener el mutex
 
     double nextAllowed_ = 0;
     int day_ = 0, usedToday_ = 0;

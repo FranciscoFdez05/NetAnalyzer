@@ -35,13 +35,78 @@ macOS aún no se han compilado ni probado en esos sistemas.
 
 - **Reputación** (sin API key, activada por defecto): marca en **rojo** o **naranja** las IPs
   que aparecen en listas negras públicas y muestra la **organización** propietaria de cada IP.
+- **Quién es cada proceso**: editor que lo firma (o **sin firmar**), proceso que lo lanzó y, en
+  `svchost.exe`, los servicios de Windows que contiene ([más abajo](#procesos-firma-servicios-y-proceso-padre)).
+- **Conexiones periódicas**: detecta los hosts a los que se llama a intervalos regulares
+  ([más abajo](#conexiones-periódicas)).
+- **Reglas y alertas**: avisos propios a partir de cualquier filtro ([más abajo](#reglas-y-alertas)).
 - **VirusTotal** (opcional, como en Process Explorer): marca en **rojo** las conexiones,
   IPs y procesos que los antivirus de VirusTotal detectan como maliciosos, y en **naranja**
   los sospechosos (ver más abajo).
 
-Otras funciones: filtro global (`-texto` excluye), menú contextual (copiar IP o host,
+Otras funciones: [filtro global](#filtro), aviso en la barra de tareas si aparece algo malicioso, menú contextual (copiar IP o host,
 filtrar, buscar la IP en ipinfo.io o VirusTotal, terminar el proceso), exportación a CSV
 de la pestaña actual y ajustes que se recuerdan entre sesiones.
+
+## Filtro
+
+Los términos separados por espacios se combinan y se aplican a todas las pestañas:
+
+| Ejemplo | Muestra |
+|---|---|
+| `chrome 443` | filas que contienen ambos textos, en cualquier columna |
+| `-svchost` | todo menos lo que contenga `svchost` |
+| `proc:chrome puerto:443` | solo en ese campo (`pid:` y `puerto:` exigen el valor exacto) |
+| `-estado:TIME_WAIT org:google` | exclusión por campo |
+| `ruta:"program files"` | texto con espacios |
+| `ip:=1.2.3.4` | valor exacto (sin `=`, `ip:1.2.3.4` también encuentra `1.2.3.45`) |
+| `firma:"sin firmar" ruta:appdata` | programas sin firma digital en AppData |
+| `periodico` | conexiones a intervalos regulares |
+
+Campos: `proc`, `pid`, `ip`, `puerto`, `host`, `servicio`, `estado`, `org`, `pais`, `ruta`, `proto`, `firma`, `padre`. `proc` también busca en los servicios de `svchost.exe` (`proc:dnscache`).
+
+## Reglas y alertas
+
+Una regla es un filtro con nombre. Se crean en la pestaña **Reglas y alertas**, desde el botón
+**Filtros** (guarda el filtro actual) o con el clic derecho sobre una conexión. Hay tres tipos:
+
+| Acción | Efecto |
+|---|---|
+| Avisar | Avisa cuando aparece una conexión que la cumple y marca sus filas en violeta |
+| Silenciar | Lo que la cumple no avisa ni cuenta como alerta (las filas maliciosas siguen en rojo) |
+| Solo filtro | Queda guardado en el menú *Filtros* |
+
+- Hay un aviso por cada regla, programa y destino, así que las conexiones repetidas no molestan.
+- Se vigilan todas las conexiones, aunque la vista o el filtro las oculten.
+- Las exclusiones por datos que tardan en llegar (`-org:microsoft`) esperan hasta 10 s a tenerlos. Si la
+  conexión se cierra antes, se decide con lo que haya.
+- Una IP maliciosa solo se silencia si la regla cubre a todos los programas y puertos que la usan.
+
+El registro de alertas dura lo que la sesión y se puede exportar a CSV; las reglas se guardan en los ajustes.
+
+## Procesos: firma, servicios y proceso padre
+
+Se obtiene todo en tu equipo, sin administrador y sin usar la red.
+
+- **Editor (firma)**, solo en Windows: quién firma el ejecutable, incluidas las firmas por catálogo de los
+  archivos del sistema. "sin firmar" es habitual en software libre y no significa que sea malo. "firma no
+  válida" indica que el archivo se modificó o que Windows no confía en el certificado. No se consulta si el
+  certificado fue revocado, porque exigiría conectarse a Internet.
+- **Proceso padre**: quién lo lanzó. "(terminado)" significa que ese proceso ya no existe.
+- **Servicios**, solo en Windows: qué servicios contiene cada `svchost.exe` (`Dnscache`, `BITS`...).
+
+## Conexiones periódicas
+
+La columna **Regularidad** de *Hosts / IPs* indica de 0 a 100 cuánto se parecen entre sí los intervalos entre
+conexiones. A partir del 80 % se considera periódico y se muestra también el periodo (`60 s · 97 %`).
+
+Así se comporta el malware que consulta a su servidor de control, pero también la telemetría, los
+actualizadores y el correo. Por eso es un **indicio** y no cuenta como alerta; si quieres que avise, crea una
+regla como `periodico firma:"sin firmar"`.
+
+- Hacen falta al menos 7 conexiones nuevas a la misma IP, y se mira la IP, no el proceso.
+- El periodo mínimo detectable es de 5 s o 5 veces el intervalo de muestreo, lo que sea mayor.
+- No detecta a quien mantiene una sola conexión abierta ni a quien cambia de IP en cada contacto.
 
 ## Reputación de IPs (sin API key)
 
@@ -91,6 +156,8 @@ crea una cuenta en [virustotal.com](https://www.virustotal.com/gui/join-us) y c�
 | `Ctrl+P` | Pausar / reanudar |
 | `F5` | Muestrear ahora |
 | `Ctrl+S` | Exportar la pestaña actual a CSV |
+| `Ctrl+1` … `Ctrl+5` | Cambiar de pestaña |
+| `Ctrl+C` | Copiar la conexión seleccionada |
 
 ## De dónde salen los datos
 
@@ -166,7 +233,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 | Opción | Efecto |
 |---|---|
-| `--tab=N` | Abre directamente la pestaña N (0 Conexiones, 1 Hosts, 2 Procesos, 3 Actividad) |
+| `--tab=N` | Abre directamente la pestaña N (0 Conexiones, 1 Hosts, 2 Procesos, 3 Actividad, 4 Reglas y alertas) |
 
 ## Cómo se mide el "tiempo entre peticiones"
 
@@ -217,8 +284,13 @@ cabecera. `core` no depende de `app`, y los tests solo enlazan con `core`.
 | `src/app/main.cpp` | Ventana, tema, fuentes y bucle de dibujo (redibuja solo cuando hay datos o interacción) |
 | `src/app/app.cpp/.h` | Interfaz: tablas, gráficas, filtros, menús, exportación CSV |
 | `src/core/tracker.cpp/.h` | Convierte muestreos en eventos y estadísticas por host y proceso |
+| `src/core/filter.cpp/.h` | Filtro global: texto libre, campos y exclusiones |
+| `src/core/rules.cpp/.h` | Reglas del usuario (avisar, silenciar, filtro guardado) |
+| `src/core/beacon.cpp/.h` | Detección de conexiones periódicas |
+| `src/core/procinfo.cpp/.h` | Firma, servicios y proceso padre, en segundo plano |
 | `src/core/collector.cpp/.h` | Hilo de muestreo e interfaz común de los recolectores |
 | `src/platform/collector_{win,linux,macos}.cpp` | Lectura de sockets específica de cada SO |
+| `src/platform/procinfo_{win,linux,macos}.cpp` | Datos de procesos específicos de cada SO |
 | `src/core/resolver.cpp/.h` | IP → nombre en segundo plano (caché DNS de Windows + DNS inverso) |
 | `src/core/reputation.cpp/.h` | Listas negras públicas + organización/AS por DNS (Team Cymru) |
 | `src/core/virustotal.cpp/.h` | Cliente de VirusTotal: cola, límites, caché en disco |

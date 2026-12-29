@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/beacon.h"
 #include "core/common.h"
 
 struct LiveConn {
@@ -19,6 +20,7 @@ struct LiveConn {
     double firstSeen = 0, lastSeen = 0, closedAt = 0;
     St st = St::Active;
     bool baseline = false;  // ya existía cuando empezó la monitorización
+    uint64_t seenTick = 0;  // último muestreo en el que apareció
 
     double age(double now) const {
         const double end = st == St::Closed ? closedAt : now;
@@ -50,6 +52,7 @@ struct HostStats {
     std::deque<double> intervals;  // intervalos entre aperturas (máx. kMaxHistory)
     double sumIntervals = 0, minInterval = -1, maxInterval = -1;
     std::deque<ConnEvent> events;  // últimos eventos de este host
+    Beacon beacon;                 // regularidad de las aperturas
 
     double avgInterval() const { return intervals.empty() ? -1 : sumIntervals / double(intervals.size()); }
     double lastInterval() const { return intervals.empty() ? -1 : intervals.back(); }
@@ -71,12 +74,25 @@ struct Sample {
     int activeTcp, activeUdp;
 };
 
+// Tramo de la línea de tiempo listo para dibujar.
+struct Series {
+    std::vector<double> ts, rateTcp, rateUdp, activeTcp, activeUdp;
+    double maxRate = 0, maxActive = 0;
+};
+// Muestras desde `from` (más la anterior, para que la línea llegue al borde). Si hay más de `maxPoints`
+// se agrupan en tramos fijos de tiempo conservando el máximo de cada uno, así no se pierden los picos.
+Series buildSeries(const std::deque<Sample>& timeline, double from, double to, size_t maxPoints);
+
 class Tracker {
 public:
     static constexpr size_t kMaxHistory = 2000;
     static constexpr size_t kMaxHostEvents = 400;
     static constexpr size_t kMaxEvents = 5000;
-    static constexpr size_t kMaxSamples = 3600;
+    static constexpr double kTimelineSpan = 3600;  // la ventana más larga de las gráficas (1 hora)
+    static constexpr size_t kMaxSamples = 40000;   // tope de seguridad (1 h al muestreo mínimo de 0,1 s)
+    // Al superarlos se olvidan los inactivos más antiguos: la memoria no crece sin fin en sesiones largas.
+    static constexpr size_t kMaxHosts = 5000;
+    static constexpr size_t kMaxProcs = 2000;
 
     std::unordered_map<ConnKey, LiveConn, ConnKeyHash> live;
     std::unordered_map<IpAddr, HostStats, IpAddrHash> hosts;
@@ -84,12 +100,15 @@ public:
     std::deque<ConnEvent> events;
     std::deque<Sample> timeline;
     uint64_t totalOpens = 0;
+    int activeTcp = 0, activeUdp = 0, activeHosts = 0, activeProcs = 0;  // totales del último muestreo
     double linger = 4.0;     // segundos que una conexión cerrada sigue visible (en rojo)
     double highlight = 3.0;  // segundos que una conexión nueva se resalta (en verde)
 
     // Procesa una instantánea; devuelve el número de eventos generados.
     int update(std::vector<Conn>& conns, double now);
     void reset();
+    // Intervalo de muestreo en uso: limita qué periodos se pueden distinguir al buscar conexiones periódicas.
+    void setSampling(double seconds, double now);
 
 private:
     ProcStats& proc(const Conn& c);
@@ -97,8 +116,12 @@ private:
     void close(const LiveConn& lc, double now);
     void pushEvent(ConnEvent&& ev, HostStats* h);
     void recount(double now);
+    void prune();
 
     uint64_t nextId_ = 1;
+    uint64_t tick_ = 0;
     double lastTs_ = 0;
     bool baselineDone_ = false;
+    double sampling_ = 1.0;
+    double beaconFrom_ = 0;  // lo anterior se midió con un muestreo más lento y no sirve
 };

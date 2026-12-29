@@ -58,7 +58,7 @@ private:
         std::vector<V6Net> v6;
         std::vector<std::string> raw;  // entradas tal cual, para la caché en disco
     };
-    struct Asn { std::string asn, org, country; };
+    struct Asn { std::string asn, org, country; double retryAt = 0; };  // retryAt > 0: la consulta falló
 
     friend struct ReputationTest;  // tests.cpp: prueba el análisis de listas sin red
 
@@ -73,8 +73,9 @@ private:
 
     mutable std::mutex mutex_;
     std::condition_variable cv_;
-    std::atomic<bool> enabled_{true};
+    std::atomic<bool> enabled_{false};  // hasta leer los ajustes no se descarga nada
     std::atomic<bool> refreshRequested_{false};
+    bool wakeLists_ = false;  // recién activada: comprobar las listas ya
     std::vector<List> lists_;                                   // solo el hilo de listas
     std::shared_ptr<const std::vector<List>> published_;        // copia inmutable para consultar
     std::unordered_map<IpAddr, Asn, IpAddrHash> asnCache_;

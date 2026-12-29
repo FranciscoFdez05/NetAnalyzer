@@ -10,16 +10,24 @@
 #include <unistd.h>
 #endif
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
 
+#include "core/beacon.h"
 #include "core/collector.h"
 #include "core/common.h"
+#include "core/filter.h"
+#include "core/procinfo.h"
 #include "core/reputation.h"
+#include "core/rules.h"
 #include "core/sha256.h"
 #include "core/tracker.h"
 #include "core/virustotal.h"
@@ -241,6 +249,244 @@ static void testTracker() {
     CHECK(t.live.empty() && t.hosts.empty() && t.events.empty() && t.totalOpens == 0);
 }
 
+// ------------------------------------------------------------------ límites y series del tracker
+
+static void testTrackerLimits() {
+    std::cout << "tracker: límites y series\n";
+    // La ventana de 1 hora se conserva entera también con muestreo rápido (0,25 s).
+    Tracker t;
+    std::vector<Conn> none;
+    for (int i = 0; i <= 4 * 4000; ++i) t.update(none, 10000.0 + i * 0.25);
+    const double end = 10000.0 + 4000;
+    CHECK(t.timeline.front().ts <= end - 3600 && t.timeline.front().ts > end - 3602);
+
+    // Los hosts inactivos más antiguos se olvidan; los activos, nunca.
+    Tracker h;
+    std::vector<Conn> keep = {mk(Proto::TCP, "10.0.0.2", 1, "1.1.1.1", 443, "ESTABLISHED", 7, "app")};
+    h.update(keep, 1.0);
+    for (int i = 0; i < 60; ++i) {
+        std::vector<Conn> s = keep;
+        for (int j = 0; j < 100; ++j) {
+            const std::string r = "20.0." + std::to_string(i) + "." + std::to_string(j);
+            s.push_back(mk(Proto::TCP, "10.0.0.2", uint16_t(1000 + j), r.c_str(), 443, "ESTABLISHED", 7, "app"));
+        }
+        h.update(s, 2.0 + i);
+    }
+    CHECK(h.hosts.size() <= Tracker::kMaxHosts);
+    CHECK(h.hosts.count(ip("1.1.1.1")) == 1);
+    CHECK(h.hosts.count(ip("20.0.0.0")) == 0);
+    CHECK(h.hosts.count(ip("20.0.59.99")) == 1);
+    CHECK_EQ(h.activeTcp, 101);
+    CHECK_EQ(h.activeHosts, 101);
+    CHECK_EQ(h.activeProcs, 1);
+
+    // buildSeries: agrupa sin perder los picos y respeta la ventana.
+    std::deque<Sample> tl;
+    for (int i = 0; i < 10000; ++i) tl.push_back({double(i), 0, 0, i == 9500 ? 50.0 : 1.0, 0, 10, 3});
+    const Series all = buildSeries(tl, 0, 9999, 500);
+    CHECK(all.ts.size() >= 499 && all.ts.size() <= 502);
+    CHECK_EQ(all.maxRate, 50.0);
+    CHECK_EQ(*std::max_element(all.rateTcp.begin(), all.rateTcp.end()), 50.0);
+    CHECK_EQ(all.ts.back(), 9999.0);
+    const Series tail = buildSeries(tl, 9900, 9999, 500);
+    CHECK_EQ(tail.ts.size(), size_t(101));  // 100 de la ventana + la anterior
+    CHECK_EQ(tail.maxRate, 1.0);
+    CHECK_EQ(tail.maxActive, 10.0);
+    CHECK(buildSeries({}, 0, 1, 10).ts.empty());
+
+    // Los sockets sin texto de IP (así llegan del recolector) se completan al registrarse.
+    Tracker f;
+    std::vector<Conn> raw = {keep[0]};
+    raw[0].lstr.clear();
+    raw[0].rstr.clear();
+    f.update(raw, 1.0);
+    CHECK_EQ(f.live.begin()->second.c.rstr, std::string("1.1.1.1"));
+    CHECK_EQ(f.hosts.begin()->second.ipStr, std::string("1.1.1.1"));
+}
+
+// ------------------------------------------------------------------ filtro
+
+static void testFilter() {
+    std::cout << "filtro\n";
+    FilterRow r;
+    r.add(Field::Proto, "TCP");
+    r.add(Field::Proc, "Chrome.exe");
+    r.add(Field::Pid, "4430");
+    r.add(Field::Ip, "1.2.3.4");
+    r.add(Field::Port, "443");
+    r.add(Field::Any, "1.2.3.4:443");
+    r.add(Field::State, "ESTABLISHED");
+    r.add(Field::Path, "C:\\Program Files\\Chrome.exe");
+    auto m = [&r](const char* q) {
+        Filter f;
+        f.parse(q);
+        return f.match(r);
+    };
+    CHECK(m(""));
+    CHECK(m("chrome 443"));
+    CHECK(!m("firefox"));
+    CHECK(!m("-chrome"));
+    CHECK(m("-firefox CHROME"));
+    CHECK(m("1.2.3.4:443"));  // no es un campo: texto libre
+    CHECK(!m("::1"));
+    CHECK(m("puerto:443") && m("port:443"));
+    CHECK(!m("puerto:44"));  // exacto
+    CHECK(!m("pid:443") && m("pid:4430"));
+    CHECK(m("proc:chrome estado:estab -estado:time_wait"));
+    CHECK(!m("-proc:chrome"));
+    CHECK(!m("host:chrome"));  // la fila no tiene ese campo
+    CHECK(m("puerto:") && m("-") == false);  // campo a medio escribir no filtra; "-" suelto es texto
+    CHECK(m("\"program files\"") && !m("\"program chrome\""));
+    CHECK(m("ruta:\"program files\""));
+    CHECK(m("-\"otra cosa\""));
+    CHECK(!m("tcp\"chrome\""));  // no casa a caballo entre campos
+    CHECK(m("ip:=1.2.3.4") && !m("ip:=1.2.3") && m("ip:1.2.3"));  // "=" exige el valor exacto
+    CHECK(m("proc:=chrome.exe") && !m("proc:=chrome"));
+    CHECK(m("ip:="));  // a medio escribir
+    r.add(Field::Signer, "sin firmar");
+    r.add(Field::Parent, "explorer.exe");
+    CHECK(m("firma:\"sin firmar\" padre:explorer") && !m("-firma:sin"));
+    Filter f;
+    f.parse("-org:microsoft proc:x");
+    CHECK(f.excludes(Field::Org) && !f.excludes(Field::Proc));
+    f.parse("-microsoft");
+    CHECK(f.excludes(Field::Org));  // la exclusión libre mira todas las columnas
+}
+
+static void testRules() {
+    std::cout << "reglas\n";
+    Rule r;
+    r.name = " PowerShell\t";
+    r.text = "proc:powershell -org:\"microsoft corp\"";
+    CHECK(r.prepare());
+    CHECK_EQ(r.name, std::string("PowerShell"));
+    r.action = Rule::Action::Mute;
+    r.enabled = false;
+    Rule back;
+    CHECK(Rule::parse(r.serialize() + "\r", back));
+    CHECK_EQ(back.name, r.name);
+    CHECK_EQ(back.text, r.text);
+    CHECK(back.action == Rule::Action::Mute && !back.enabled && !back.filter.empty());
+    // Un filtro que casaría con todo no es válido como regla.
+    r.text = "  ";
+    CHECK(!r.prepare());
+    r.text = "puerto:";
+    CHECK(!r.prepare());
+    CHECK(!Rule::parse("", back) && !Rule::parse("1|1|sin filtro\t", back) && !Rule::parse("9|1|a\tb", back));
+    r.name.clear();
+    r.text = "puerto:22";
+    CHECK(r.prepare() && r.name == r.text);
+}
+
+static void testBeacon() {
+    std::cout << "conexiones periódicas\n";
+    unsigned seed = 12345;
+    auto rnd = [&seed] { return double((seed = seed * 1103515245u + 12345u) >> 16 & 0x7fff) / 32768.0; };
+    auto series = [](int n, auto gap) {
+        std::deque<double> v;
+        double t = 1000;
+        for (int i = 0; i < n; ++i) v.push_back(t += gap(i));
+        return v;
+    };
+    const Beacon exact = detectBeacon(series(10, [](int) { return 60.0; }), 0, 5);
+    CHECK(exact.periodic() && exact.score == 100 && exact.period == 60.0);
+    CHECK(detectBeacon(series(7, [](int) { return 60.0; }), 0, 5).score == 100);  // 6 intervalos
+    CHECK_EQ(detectBeacon(series(6, [](int) { return 60.0; }), 0, 5).score, -1);  // faltan datos
+    CHECK(detectBeacon(series(40, [&](int) { return 60 * (0.8 + 0.4 * rnd()); }), 0, 5).periodic());  // ±20 %
+    CHECK(detectBeacon(series(20, [](int i) { return i == 9 ? 3600.0 : 60.0; }), 0, 5).periodic());   // una pausa
+    // Tres conexiones en paralelo por contacto cuentan como una.
+    const Beacon triple = detectBeacon(series(36, [](int i) { return i % 3 ? 0.5 : 59.0; }), 0, 5);
+    CHECK(triple.periodic() && triple.period > 59.9 && triple.period < 60.1);
+    // Tráfico aleatorio (llegadas de Poisson): prácticamente nunca debe parecer regular.
+    int falsePositives = 0;
+    for (int k = 0; k < 500; ++k)
+        falsePositives += detectBeacon(series(40, [&](int) { return -30 * std::log(1 - rnd()); }), 0, 5).periodic();
+    CHECK(falsePositives <= 2);
+    // La mitad regular y la otra mitad no: no es periódico.
+    CHECK(!detectBeacon(series(40, [&](int i) { return i % 2 ? 60.0 : 200 * rnd() + 100; }), 0, 5).periodic());
+    // Tráfico continuo visto con muestreo de 10 s: parece "cada 10 s" y no debe informarse.
+    CHECK_EQ(detectBeacon(series(40, [](int) { return 10.0; }), 0, 50).score, -1);
+    CHECK_EQ(detectBeacon(series(40, [](int) { return 60.0; }), 1e6, 5).score, -1);  // todo anterior a `from`
+
+    // A través del tracker: una conexión corta cada 30 s, con muestreo de 1 s.
+    Tracker t;
+    std::vector<Conn> none;
+    double now = 1000;
+    t.update(none, now);
+    for (int i = 0; i < 8; ++i) {
+        std::vector<Conn> one = {mk(Proto::TCP, "10.0.0.2", uint16_t(50000 + i), "1.1.1.1", 443, "ESTABLISHED", 7, "x")};
+        t.update(one, now += 1);
+        t.update(none, now += 29);
+    }
+    CHECK(t.hosts.at(ip("1.1.1.1")).beacon.periodic());
+    CHECK_EQ(int(t.hosts.at(ip("1.1.1.1")).beacon.period), 30);
+}
+
+static void testProcInfo() {
+    std::cout << "datos de procesos\n";
+    const std::unordered_map<int, ProcEntry> fake = {
+        {10, {0, "padre", 100}}, {20, {10, "hijo", 200}}, {30, {40, "huerfano", 200}}, {40, {0, "reutilizado", 300}}};
+    const std::unordered_map<int, std::vector<ServiceEntry>> svc = {{20, {{"A", "Uno"}, {"B", "Dos"}, {"C", "Tres"}}}};
+    const ProcDetails d = describeProcess(20, fake, svc);
+    CHECK(d.ready && d.ppid == 10);
+    CHECK_EQ(d.parentLabel(), std::string("padre"));
+    CHECK_EQ(d.servicesLabel(), std::string("A, B +1"));
+    CHECK_EQ(describeProcess(30, fake, svc).parentLabel(), std::string("(terminado)"));  // PID reutilizado
+    CHECK(describeProcess(99, fake, svc).ready);
+
+#ifdef _WIN32
+    const int me = int(GetCurrentProcessId());
+#else
+    const int me = int(getpid());
+#endif
+    std::unordered_map<int, ProcEntry> procs;
+    CHECK(listProcesses(procs));
+    CHECK(procs.count(me) && procs[me].ppid > 0);
+    CHECK(procs[me].name.find("netanalyzer_tes") != std::string::npos);  // Linux recorta a 15 caracteres
+#ifdef _WIN32
+    std::unordered_map<int, std::vector<ServiceEntry>> services;
+    listServices(services);
+    bool hosted = false;
+    for (const auto& [pid, list] : services) hosted |= procs.count(pid) && procs[pid].name == "svchost.exe";
+    CHECK(hosted);
+    CHECK(verifySignature(processPath(me)).st == Signature::St::Unsigned);  // los tests no se firman
+    char sys[MAX_PATH];
+    GetSystemDirectoryA(sys, MAX_PATH);
+    const Signature win = verifySignature(std::string(sys) + "\\svchost.exe");
+    CHECK(win.st == Signature::St::Signed);
+    CHECK(win.publisher.find("Microsoft") != std::string::npos);
+    CHECK(verifySignature("C:\\no\\existe.exe").st == Signature::St::NoAccess);
+#endif
+}
+
+static void testFileAndQueue() {
+    std::cout << "archivos y cola de muestreos\n";
+    const auto path = std::filesystem::temp_directory_path() / "netanalyzer_test_atomic.txt";
+    CHECK(writeFileAtomic(path.u8string(), "uno"));
+    CHECK(writeFileAtomic(path.u8string(), "dos"));  // reemplaza
+    std::string got;
+    { std::ifstream(path) >> got; }
+    CHECK_EQ(got, std::string("dos"));
+    CHECK(!std::filesystem::exists(path.u8string() + ".tmp"));
+    std::filesystem::remove(path);
+    CHECK(!writeFileAtomic((path / "no" / "existe").u8string(), "x"));
+
+    // Si la interfaz tarda en recogerlos, los muestreos se conservan todos y en orden.
+    CollectorThread col({});
+    col.setInterval(0.1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    col.setPaused(true);
+    Snapshot s;
+    int n = 0;
+    double prev = 0;
+    while (col.take(s)) {
+        CHECK(s.ts >= prev && !s.conns.empty());
+        prev = s.ts;
+        ++n;
+    }
+    CHECK(n >= 3);
+}
+
 // ------------------------------------------------------------------ veredictos
 
 static void testVerdicts() {
@@ -390,6 +636,12 @@ int main() {
     testCommon();
     testSha256();
     testTracker();
+    testTrackerLimits();
+    testFilter();
+    testRules();
+    testBeacon();
+    testProcInfo();
+    testFileAndQueue();
     testVerdicts();
     ReputationTest::run();
     testCollector();
