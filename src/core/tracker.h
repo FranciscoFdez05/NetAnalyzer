@@ -13,6 +13,21 @@
 
 #include "core/beacon.h"
 #include "core/common.h"
+#include "core/traffic.h"
+
+// Bytes acumulados y velocidad suavizada, si se está midiendo el tráfico.
+struct Bytes {
+    uint64_t in = 0, out = 0;
+    double rateIn = 0, rateOut = 0;  // bytes por segundo
+    uint64_t newIn = 0, newOut = 0;  // desde el último applyTraffic()
+
+    uint64_t total() const { return in + out; }
+    void add(const TrafficDelta& d) {
+        newIn += d.in;
+        newOut += d.out;
+    }
+    void settle(double dt);
+};
 
 struct LiveConn {
     enum class St : uint8_t { New, Active, Closed };
@@ -22,6 +37,8 @@ struct LiveConn {
     bool baseline = false;  // ya existía cuando empezó la monitorización
     uint64_t seenTick = 0;  // último muestreo en el que apareció
     bool logged = false;    // ya contada en el historial
+    Bytes bytes;
+    uint64_t loggedIn = 0, loggedOut = 0;  // bytes ya anotados en el historial
 
     double age(double now) const {
         const double end = st == St::Closed ? closedAt : now;
@@ -54,6 +71,7 @@ struct HostStats {
     double sumIntervals = 0, minInterval = -1, maxInterval = -1;
     std::deque<ConnEvent> events;  // últimos eventos de este host
     Beacon beacon;                 // regularidad de las aperturas
+    Bytes bytes;
 
     double avgInterval() const { return intervals.empty() ? -1 : sumIntervals / double(intervals.size()); }
     double lastInterval() const { return intervals.empty() ? -1 : intervals.back(); }
@@ -66,6 +84,7 @@ struct ProcStats {
     int activeTcp = 0, activeUdp = 0, listening = 0, total = 0;
     std::unordered_set<IpAddr, IpAddrHash> hosts;
     double lastSeen = 0;
+    Bytes bytes;
 };
 
 struct Sample {
@@ -108,6 +127,9 @@ public:
     // Procesa una instantánea; devuelve el número de eventos generados.
     int update(std::vector<Conn>& conns, double now);
     void reset();
+    // Reparte los bytes medidos entre conexiones, procesos y hosts. `now`: instante del último muestreo.
+    void applyTraffic(const std::vector<TrafficDelta>& deltas, double now);
+    Bytes bytes;  // todo el equipo, sin contar localhost
     // Intervalo de muestreo en uso: limita qué periodos se pueden distinguir al buscar conexiones periódicas.
     void setSampling(double seconds, double now);
 
@@ -124,5 +146,6 @@ private:
     double lastTs_ = 0;
     bool baselineDone_ = false;
     double sampling_ = 1.0;
+    double lastTraffic_ = 0;
     double beaconFrom_ = 0;  // lo anterior se midió con un muestreo más lento y no sirve
 };

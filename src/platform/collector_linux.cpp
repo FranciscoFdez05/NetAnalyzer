@@ -184,6 +184,11 @@ std::unique_ptr<Collector> Collector::create() { return std::make_unique<LinuxCo
 
 bool isElevated() { return geteuid() == 0; }
 
+bool restartElevated(std::string& err) {
+    err = "ejecútalo con sudo desde un terminal";
+    return false;
+}
+
 const char* privilegeHint() {
     return isElevated() ? ""
                         : "Sin root solo se ven los procesos de tu usuario (sudo -E ./NetAnalyzer o setcap, ver README)";

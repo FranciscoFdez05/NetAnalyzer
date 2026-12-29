@@ -26,6 +26,8 @@
   catálogo; **proceso padre**, y **servicios** que contiene cada `svchost.exe`.
 - **Reglas y alertas**: pestaña nueva para avisar con cualquier filtro, silenciar avisos o guardar filtros, con
   registro de las alertas de la sesión. Menú *Filtros* junto al cuadro de búsqueda.
+- **Tráfico** por conexión, programa y host (KB/s y total) en Windows, ejecutando como administrador. Botón para
+  reiniciar con permisos.
 - **Historial en disco** (opcional, desactivado por defecto): resumen por hora de cada programa y destino, con
   caducidad y aviso cuando un programa habla con un país nuevo.
 - El filtro admite `firma:`, `padre:` y valores exactos con `=` (`ip:=1.2.3.4`).

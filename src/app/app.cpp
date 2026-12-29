@@ -419,6 +419,7 @@ void settingsReadLine(ImGuiContext*, ImGuiSettingsHandler*, void* entry, const c
     else if (std::sscanf(line, "VtPerMinute=%d", &i) == 1) s->vtPerMinute = std::clamp(i, 1, 10000);
     else if (std::sscanf(line, "VtPerDay=%d", &i) == 1) s->vtPerDay = std::clamp(i, 1, 10000000);
     else if (std::strncmp(line, "VtKey=", 6) == 0) std::snprintf(s->vtKey, sizeof s->vtKey, "%s", line + 6);
+    else if (std::sscanf(line, "Traffic=%d", &i) == 1) s->traffic = i != 0;
     else if (std::sscanf(line, "History=%d", &i) == 1) s->history = i != 0;
     else if (std::sscanf(line, "HistoryDays=%d", &i) == 1) s->historyDays = std::clamp(i, 1, 3650);
     else if (std::sscanf(line, "NewCountry=%d", &i) == 1) s->newCountry = i != 0;
@@ -435,17 +436,17 @@ void settingsWriteAll(ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBuffer* b
                  s->hostsOnlyActive, s->groupByDomain, s->procsOnlyActive, s->spanIndex);
     buf->appendf("Reputation=%d\nVtEnabled=%d\nVtPerMinute=%d\nVtPerDay=%d\nVtKey=%s\n", s->reputation,
                  s->vtEnabled, s->vtPerMinute, s->vtPerDay, s->vtKey);
-    buf->appendf("History=%d\nHistoryDays=%d\nNewCountry=%d\nHistoryRange=%d\n", s->history, s->historyDays,
+    buf->appendf("Traffic=%d\nHistory=%d\nHistoryDays=%d\nNewCountry=%d\nHistoryRange=%d\n", s->traffic, s->history, s->historyDays,
                  s->newCountry, s->historyRange);
     for (const Rule& rule : s->rules) buf->appendf("Rule=%s\n", rule.serialize().c_str());
     buf->append("\n");
 }
 
 enum ConnCol { CC_Proto, CC_Proc, CC_Pid, CC_Local, CC_Remote, CC_Port, CC_Service, CC_Host, CC_State, CC_Scope,
-               CC_Rep, CC_VtIp, CC_VtProc, CC_Duration, CC_Since, CC_Signer, CC_Parent, CC_Path,
+               CC_Rep, CC_VtIp, CC_VtProc, CC_Duration, CC_Since, CC_Down, CC_Up, CC_Bytes, CC_Signer, CC_Parent, CC_Path,
                CC_Count };
 // El orden del enum es el orden de las columnas (TableSetColumnIndex): los intervalos, al final.
-enum HostCol { HC_Ip, HC_Host, HC_Scope, HC_Rep, HC_Vt, HC_Owner, HC_Country, HC_Total, HC_Active, HC_Rate, HC_Beacon, HC_Procs,
+enum HostCol { HC_Ip, HC_Host, HC_Scope, HC_Rep, HC_Vt, HC_Owner, HC_Country, HC_Total, HC_Active, HC_Rate, HC_Down, HC_Up, HC_Bytes, HC_Beacon, HC_Procs,
                HC_Ports, HC_First, HC_LastSeen, HC_Avg, HC_Last, HC_Min, HC_Count };
 
 // Organización y país: los da la reputación (Team Cymru) y, si no, VirusTotal.
@@ -453,10 +454,10 @@ const std::string& orgOf(const RepResult& rep, const VtResult& vt) { return rep.
 const std::string& countryOf(const RepResult& rep, const VtResult& vt) {
     return rep.country.empty() ? vt.country : rep.country;
 }
-enum ProcCol { PC_Name, PC_Pid, PC_Signer, PC_Parent, PC_Vt, PC_Tcp, PC_Udp, PC_Listen, PC_Total, PC_Hosts, PC_Last, PC_Path,
+enum ProcCol { PC_Name, PC_Pid, PC_Signer, PC_Parent, PC_Vt, PC_Down, PC_Up, PC_Bytes, PC_Tcp, PC_Udp, PC_Listen, PC_Total, PC_Hosts, PC_Last, PC_Path,
                PC_Count };
 
-enum HistCol { YC_Last, YC_First, YC_Proc, YC_Ip, YC_Port, YC_Host, YC_Org, YC_Country, YC_Total, YC_Path, YC_Count };
+enum HistCol { YC_Last, YC_First, YC_Proc, YC_Ip, YC_Port, YC_Host, YC_Org, YC_Country, YC_Total, YC_In, YC_Out, YC_Path, YC_Count };
 
 }  // namespace
 
@@ -513,6 +514,7 @@ void App::poll() {
             updated = true;
         }
     }
+    updateTraffic(updated);
     if (updated) {
         rebuildSparks();
         dirty_ = true;
@@ -548,6 +550,72 @@ bool App::needsFrame() const {
             nowSeconds() - lastNameRebuild_ > 0.5);
 }
 
+// ---- tráfico
+void App::updateTraffic(bool updated) {
+    if (firstFrame_) return;
+    if (!settings.traffic || !elevated_ || !TrafficMonitor::supported()) {
+        if (traffic_.running()) traffic_.stop();
+        return;
+    }
+    if (!traffic_.running()) {
+        // Se reintenta: al reiniciar como administrador la copia anterior tarda un instante en cerrarse.
+        const double t = nowSeconds();
+        if (std::fabs(t - trafficTried_) < 5) return;
+        trafficTried_ = t;
+        trafficError_.clear();
+        if (!traffic_.start(trafficError_)) return;
+    }
+    if (updated) tracker_.applyTraffic(traffic_.take(), lastPollTs_);
+}
+
+int App::trafficColumnFlags() const {
+    return traffic_.running() ? ImGuiTableColumnFlags_PreferSortDescending
+                              : ImGuiTableColumnFlags_PreferSortDescending | ImGuiTableColumnFlags_Disabled;
+}
+
+void App::trafficCells(int first, const Bytes& b) {
+    auto cell = [](double v, const char* suffix, const ImVec4& col) {
+        if (v <= 0) return;
+        ImGui::PushStyleColor(ImGuiCol_Text, col);
+        textRight(fmtBytes(v) + suffix);
+        ImGui::PopStyleColor();
+    };
+    if (ImGui::TableSetColumnIndex(first)) cell(b.rateIn, "/s", kGreen);
+    if (ImGui::TableSetColumnIndex(first + 1)) cell(b.rateOut, "/s", kUdp);
+    if (ImGui::TableSetColumnIndex(first + 2)) {
+        cell(double(b.total()), "", kText);
+        if (b.total() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+            ImGui::SetTooltip("Recibido %s, enviado %s\ndesde que se mide", fmtBytes(double(b.in)).c_str(),
+                              fmtBytes(double(b.out)).c_str());
+    }
+}
+
+void App::askAdmin(const char* why) {
+    adminWhy_ = why;
+    adminRequested_ = true;
+}
+
+void App::drawAdminPrompt() {
+    if (adminRequested_) {
+        ImGui::OpenPopup("Hace falta administrador");
+        adminRequested_ = false;
+    }
+    if (!ImGui::BeginPopupModal("Hace falta administrador", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::TextUnformatted(adminWhy_.c_str());
+    textMuted("NetAnalyzer se cerrará y se abrirá de nuevo; las estadísticas de esta sesión se pierden.");
+    ImGui::Spacing();
+    if (ImGui::Button("Reiniciar como administrador", ImVec2(240 * scale, 0))) {
+        std::string err;
+        if (onRestartElevated) onRestartElevated(err);
+        if (!err.empty()) toast("No se reinició: " + err, true);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancelar", ImVec2(120 * scale, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 // ---- historial
 
 // Anota lo visto en este muestreo. Se hace en todos: una conexión corta puede no estar ya en el siguiente.
@@ -556,10 +624,15 @@ void App::recordHistory(double now) {
         const Conn& c = lc.c;
         // Localhost no aporta nada y el PID 0 de Windows son restos en TIME_WAIT sin dueño.
         if (!c.hasRemote() || c.pid == 0 || ipScope(c.raddr) == Scope::Loopback) continue;
-        if (lc.st == LiveConn::St::Closed && lc.logged) continue;
+        const Bytes& b = lc.bytes;
+        if (lc.st == LiveConn::St::Closed && lc.logged && b.in == lc.loggedIn && b.out == lc.loggedOut) continue;
         HistPending& p = histPending_[{c.pid, c.pname, c.raddr, c.rport, c.proto}];
         if (p.last == 0) p.first = now;
         p.last = now;
+        p.in += int64_t(b.in - lc.loggedIn);
+        p.out += int64_t(b.out - lc.loggedOut);
+        lc.loggedIn = b.in;
+        lc.loggedOut = b.out;
         if (!lc.logged) {
             lc.logged = true;
             ++p.count;
@@ -630,12 +703,14 @@ void App::queryHistory() {
 void App::rebuildHistory() {
     histStale_ = false;
     histRows_.clear();
+    histHasBytes_ = false;
     for (const HistoryRow& h : histData_) {
         if (!query_.empty()) {
             fillHistory(h);
             if (!query_.match(hay_)) continue;
         }
         histRows_.push_back(&h);
+        histHasBytes_ |= h.in + h.out > 0;
     }
     histSort_.dirty = true;
 }
@@ -1064,6 +1139,9 @@ void App::sortConns() {
             case CC_VtProc: r = cmp3(ra.proc->vt.sortKey(), rb.proc->vt.sortKey()); break;
             case CC_Duration: r = cmp3(ra.lc->age(now), rb.lc->age(now)); break;
             case CC_Since: r = cmp3(ra.lc->firstSeen, rb.lc->firstSeen); break;
+            case CC_Down: r = cmp3(ra.lc->bytes.rateIn, rb.lc->bytes.rateIn); break;
+            case CC_Up: r = cmp3(ra.lc->bytes.rateOut, rb.lc->bytes.rateOut); break;
+            case CC_Bytes: r = cmp3(ra.lc->bytes.total(), rb.lc->bytes.total()); break;
             case CC_Signer: r = cmpSign(ra.proc->d.sign, rb.proc->d.sign); break;
             case CC_Parent: r = cmpStrI(ra.proc->d.parentLabel(), rb.proc->d.parentLabel()); break;
             case CC_Path: r = cmpStrI(ra.proc->path, rb.proc->path); break;
@@ -1093,6 +1171,9 @@ void App::sortHosts() {
             case HC_Total: r = cmp3(a.total, b.total); break;
             case HC_Active: r = cmp3(a.active, b.active); break;
             case HC_Rate: r = cmp3(a.ratePerMin(now), b.ratePerMin(now)); break;
+            case HC_Down: r = cmp3(a.bytes.rateIn, b.bytes.rateIn); break;
+            case HC_Up: r = cmp3(a.bytes.rateOut, b.bytes.rateOut); break;
+            case HC_Bytes: r = cmp3(a.bytes.total(), b.bytes.total()); break;
             case HC_Beacon: r = cmp3(a.beacon.score, b.beacon.score); break;
             case HC_Avg: r = cmp3(a.avgInterval(), b.avgInterval()); break;
             case HC_Last: r = cmp3(a.lastInterval(), b.lastInterval()); break;
@@ -1118,6 +1199,9 @@ void App::sortProcs() {
             case PC_Name: r = cmpStrI(a.name, b.name); break;
             case PC_Pid: r = cmp3(a.pid, b.pid); break;
             case PC_Vt: r = cmp3(ra.info->vt.sortKey(), rb.info->vt.sortKey()); break;
+            case PC_Down: r = cmp3(a.bytes.rateIn, b.bytes.rateIn); break;
+            case PC_Up: r = cmp3(a.bytes.rateOut, b.bytes.rateOut); break;
+            case PC_Bytes: r = cmp3(a.bytes.total(), b.bytes.total()); break;
             case PC_Signer: r = cmpSign(ra.info->d.sign, rb.info->d.sign); break;
             case PC_Parent: r = cmpStrI(ra.info->d.parentLabel(), rb.info->d.parentLabel()); break;
             case PC_Path: r = cmpStrI(ra.info->path, rb.info->path); break;
@@ -1409,6 +1493,23 @@ void App::drawToolbar() {
     ImGui::SetItemTooltip("Marca las IPs que aparecen en listas negras públicas (abuse.ch, Spamhaus, IPsum,\n"
                           "Emerging Threats, CINS, blocklist.de, Tor) y muestra la organización de cada IP.\n"
                           "Sin API key ni límites: las listas se descargan y se consultan en tu equipo.");
+    if (TrafficMonitor::supported()) {
+        ImGui::SameLine();
+        bool on = settings.traffic && elevated_;
+        if (chip("Tráfico", &on, kUdp)) {
+            if (elevated_) {
+                settings.traffic = on;
+                trafficTried_ = -1e9;
+                changed = true;
+            } else {
+                settings.traffic = true;
+                askAdmin("Windows solo deja medir el tráfico de cada programa a un administrador.");
+            }
+        }
+        if (!elevated_) ImGui::SetItemTooltip("Bytes que envía y recibe cada conexión y programa.\nHace falta abrir NetAnalyzer como administrador.");
+        else if (!trafficError_.empty() && !traffic_.running()) ImGui::SetItemTooltip("No se puede medir: %s", trafficError_.c_str());
+        else ImGui::SetItemTooltip("Mide los bytes que envía y recibe cada conexión y programa (no ve el contenido)");
+    }
     if (changed) settingsChanged();
 }
 
@@ -1580,6 +1681,9 @@ void App::drawConnections() {
     ImGui::TableSetupColumn("Duración", 0, 80 * s, CC_Duration);
     ImGui::TableSetupColumn("Desde", ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_PreferSortDescending,
                             70 * s, CC_Since);
+    ImGui::TableSetupColumn("Bajada", trafficColumnFlags(), 85 * s, CC_Down);
+    ImGui::TableSetupColumn("Subida", trafficColumnFlags(), 85 * s, CC_Up);
+    ImGui::TableSetupColumn("Transferido", trafficColumnFlags(), 85 * s, CC_Bytes);
     const int signFlags = signaturesSupported() ? ImGuiTableColumnFlags_None : ImGuiTableColumnFlags_Disabled;
     ImGui::TableSetupColumn("Editor (firma)", signFlags, 170 * s, CC_Signer);
     ImGui::TableSetupColumn("Proceso padre", 0, 120 * s, CC_Parent);
@@ -1648,6 +1752,7 @@ void App::drawConnections() {
             if (ImGui::TableSetColumnIndex(CC_Duration))
                 textRight((lc.baseline ? ">= " : "") + fmtDuration(lc.age(now)));
             if (ImGui::TableSetColumnIndex(CC_Since)) ImGui::TextUnformatted(fmtClock(lc.firstSeen).c_str());
+            trafficCells(CC_Down, lc.bytes);
             if (ImGui::TableSetColumnIndex(CC_Signer)) signCell(r.proc->d.sign);
             if (ImGui::TableSetColumnIndex(CC_Parent)) parentCell(r.proc->d);
             if (ImGui::TableSetColumnIndex(CC_Path)) {
@@ -1682,6 +1787,9 @@ void App::drawHosts() {
                                 85 * s, HC_Total);
         ImGui::TableSetupColumn("Activas", ImGuiTableColumnFlags_PreferSortDescending, 60 * s, HC_Active);
         ImGui::TableSetupColumn("Conex./min", ImGuiTableColumnFlags_PreferSortDescending, 80 * s, HC_Rate);
+        ImGui::TableSetupColumn("Bajada", trafficColumnFlags(), 85 * s, HC_Down);
+        ImGui::TableSetupColumn("Subida", trafficColumnFlags(), 85 * s, HC_Up);
+        ImGui::TableSetupColumn("Transferido", trafficColumnFlags(), 85 * s, HC_Bytes);
         ImGui::TableSetupColumn("Regularidad", ImGuiTableColumnFlags_PreferSortDescending, 110 * s, HC_Beacon);
         ImGui::TableSetupColumn("Procesos", 0, 200 * s, HC_Procs);
         ImGui::TableSetupColumn("Puertos", 0, 150 * s, HC_Ports);
@@ -1746,6 +1854,7 @@ void App::drawHosts() {
                     if (h.active) ImGui::PopStyleColor();
                 }
                 if (ImGui::TableSetColumnIndex(HC_Rate)) textRightInt(h.ratePerMin(now));
+                trafficCells(HC_Down, h.bytes);
                 if (ImGui::TableSetColumnIndex(HC_Beacon)) beaconCell(h.beacon);
                 if (ImGui::TableSetColumnIndex(HC_Avg)) textRight(fmtDuration(h.avgInterval()));
                 if (ImGui::TableSetColumnIndex(HC_Last)) textRight(fmtDuration(h.lastInterval()));
@@ -1971,6 +2080,9 @@ void App::drawProcesses() {
                             2.2f, PC_Signer);
     ImGui::TableSetupColumn("Proceso padre", 0, 1.6f, PC_Parent);
     ImGui::TableSetupColumn("VirusTotal", ImGuiTableColumnFlags_PreferSortDescending | vtColumnFlags(), 1.1f, PC_Vt);
+    ImGui::TableSetupColumn("Bajada", trafficColumnFlags(), 1.1f, PC_Down);
+    ImGui::TableSetupColumn("Subida", trafficColumnFlags(), 1.1f, PC_Up);
+    ImGui::TableSetupColumn("Transferido", trafficColumnFlags(), 1.1f, PC_Bytes);
     ImGui::TableSetupColumn("TCP activas", ImGuiTableColumnFlags_PreferSortDescending, 1.2f, PC_Tcp);
     ImGui::TableSetupColumn("UDP activos", ImGuiTableColumnFlags_PreferSortDescending, 1.2f, PC_Udp);
     ImGui::TableSetupColumn("En escucha", ImGuiTableColumnFlags_PreferSortDescending, 1.1f, PC_Listen);
@@ -2015,6 +2127,7 @@ void App::drawProcesses() {
             ImGui::TextUnformatted(name.c_str());
             servicesSuffix(row.info->d);
             if (ImGui::TableSetColumnIndex(PC_Pid)) textRight(pidText(p.pid));
+            trafficCells(PC_Down, p.bytes);
             if (ImGui::TableSetColumnIndex(PC_Signer)) signCell(row.info->d.sign);
             if (ImGui::TableSetColumnIndex(PC_Parent)) parentCell(row.info->d);
             if (ImGui::TableSetColumnIndex(PC_Vt)) vtCell(row.info->vt, true);
@@ -2374,6 +2487,10 @@ void App::drawHistory() {
     ImGui::TableSetupColumn("Organización", 0, 220 * s, YC_Org);
     ImGui::TableSetupColumn("País", 0, 40 * s, YC_Country);
     ImGui::TableSetupColumn("Conexiones", ImGuiTableColumnFlags_PreferSortDescending, 85 * s, YC_Total);
+    const int byteFlags = ImGuiTableColumnFlags_PreferSortDescending |
+                          (histHasBytes_ ? ImGuiTableColumnFlags_None : ImGuiTableColumnFlags_Disabled);
+    ImGui::TableSetupColumn("Recibido", byteFlags, 80 * s, YC_In);
+    ImGui::TableSetupColumn("Enviado", byteFlags, 80 * s, YC_Out);
     ImGui::TableSetupColumn("Ruta del ejecutable", 0, 420 * s, YC_Path);
     tableHeaders();
     if (takeSort(histSort_.col, histSort_.asc, histSort_.dirty)) {
@@ -2389,6 +2506,8 @@ void App::drawHistory() {
                 case YC_Org: c = cmpStrI(a->org, b->org); break;
                 case YC_Country: c = cmpStrI(a->country, b->country); break;
                 case YC_Total: c = cmp3(a->count, b->count); break;
+                case YC_In: c = cmp3(a->in, b->in); break;
+                case YC_Out: c = cmp3(a->out, b->out); break;
                 case YC_Path: c = cmpStrI(a->path, b->path); break;
             }
             return histSort_.asc ? c < 0 : c > 0;
@@ -2422,6 +2541,8 @@ void App::drawHistory() {
             if (ImGui::TableSetColumnIndex(YC_Org)) ImGui::TextUnformatted(h.org.c_str());
             if (ImGui::TableSetColumnIndex(YC_Country)) textMuted(h.country.c_str());
             if (ImGui::TableSetColumnIndex(YC_Total)) textRightInt(h.count);
+            if (ImGui::TableSetColumnIndex(YC_In) && h.in) textRight(fmtBytes(double(h.in)));
+            if (ImGui::TableSetColumnIndex(YC_Out) && h.out) textRight(fmtBytes(double(h.out)));
             if (ImGui::TableSetColumnIndex(YC_Path)) textMuted(h.path.c_str());
             ImGui::PopID();
         }
@@ -2594,6 +2715,15 @@ void App::drawStatusBar() {
     std::snprintf(buf, sizeof buf, "%zu sockets  \xC2\xB7  muestreo %.1f ms  \xC2\xB7  %.0f fps", lastSockets_,
                   lastPollMs_, ImGui::GetIO().Framerate);
     text(kMuted, buf);
+    if (traffic_.running()) {
+        sep();
+        std::snprintf(buf, sizeof buf, "\xE2\x86\x93 %s/s   \xE2\x86\x91 %s/s", fmtBytes(tracker_.bytes.rateIn).c_str(),
+                      fmtBytes(tracker_.bytes.rateOut).c_str());
+        text(kText, buf);
+    } else if (settings.traffic && elevated_ && !trafficError_.empty()) {
+        sep();
+        text(kVtWarn, ("Tráfico: " + trafficError_).c_str());
+    }
     if (const char* hint = privilegeHint(); *hint) {
         sep();
         text(kUdp, hint);
@@ -2660,6 +2790,7 @@ void App::drawModals() {
     }
     drawVtSettings();
     drawRuleEditor();
+    drawAdminPrompt();
 }
 
 void App::applyVtSettings() {
@@ -2789,7 +2920,7 @@ void App::exportCsv() {
         case 0:
             row({"Proto", "Proceso", "PID", "Local", "IP remota", "Puerto", "Servicio", "Host", "Estado", "Ambito",
                  "Reputacion", "Listas", "Organizacion", "VT_IP", "VT_IP_veredicto", "VT_proceso",
-                 "VT_proceso_veredicto", "Duracion_s", "Desde", "Servicios", "Editor", "Proceso_padre", "Ruta"});
+                 "VT_proceso_veredicto", "Duracion_s", "Desde", "Servicios", "Editor", "Proceso_padre", "Ruta", "Recibido_B", "Enviado_B"});
             for (const auto& r : connRows_) {
                 const Conn& c = r.lc->c;
                 row({protoName(c.proto), c.pname, pidText(c.pid), fmtAddr(c.lstr, c.lport, c.laddr.family == 6),
@@ -2797,14 +2928,15 @@ void App::exportCsv() {
                      scopeName(ipScope(c.raddr)), r.host->rep.label(), r.host->rep.lists, orgOf(r.host->rep, r.host->vt),
                      r.host->vt.label(), r.host->vt.verdict(), r.proc->vt.label(),
                      r.proc->vt.verdict(), std::to_string(r.lc->age(now)), fmtClock(r.lc->firstSeen), joinServices(r.proc->d),
-                     r.proc->d.sign.label(), r.proc->d.parentLabel(), r.proc->path});
+                     r.proc->d.sign.label(), r.proc->d.parentLabel(), r.proc->path,
+                     std::to_string(r.lc->bytes.in), std::to_string(r.lc->bytes.out)});
             }
             break;
         case 1:
             row({"IP", "Host", "Ambito", "Reputacion", "Listas", "AS", "VirusTotal", "VT_veredicto", "Organizacion",
                  "Pais", "Conexiones", "Activas", "Conex_min", "Intervalo_medio_s", "Ultimo_intervalo_s",
                  "Intervalo_min_s", "Intervalo_max_s", "Procesos", "Puertos", "Primera_vez", "Ultima_vez",
-                 "Periodo_s", "Regularidad"});
+                 "Periodo_s", "Regularidad", "Recibido_B", "Enviado_B"});
             for (const auto& r : hostRows_) {
                 const HostStats& h = *r.h;
                 row({h.ipStr, r.info->name, scopeName(h.scope), r.info->rep.label(), r.info->rep.lists, r.info->rep.asn, r.info->vt.label(),
@@ -2814,18 +2946,21 @@ void App::exportCsv() {
                      std::to_string(h.lastInterval()), std::to_string(h.minInterval), std::to_string(h.maxInterval),
                      h.procsStr, h.portsStr, fmtClock(h.firstSeen), fmtClock(h.lastSeen),
                      h.beacon.score < 0 ? "" : std::to_string(h.beacon.period),
-                     h.beacon.score < 0 ? "" : std::to_string(h.beacon.score)});
+                     h.beacon.score < 0 ? "" : std::to_string(h.beacon.score),
+                     std::to_string(h.bytes.in), std::to_string(h.bytes.out)});
             }
             break;
         case 2:
             row({"Proceso", "PID", "VirusTotal", "VT_veredicto", "SHA256", "Ruta", "TCP_activas", "UDP_activos",
-                 "En_escucha", "Conexiones_abiertas", "Hosts_unicos", "Servicios", "Editor", "Proceso_padre"});
+                 "En_escucha", "Conexiones_abiertas", "Hosts_unicos", "Servicios", "Editor", "Proceso_padre",
+                 "Recibido_B", "Enviado_B"});
             for (const auto& r : procRows_) {
                 const ProcStats& p = *r.p;
                 row({p.name, pidText(p.pid), r.info->vt.label(), r.info->vt.verdict(), r.info->vt.sha256, r.info->path,
                      std::to_string(p.activeTcp), std::to_string(p.activeUdp), std::to_string(p.listening),
                      std::to_string(p.total), std::to_string(p.hosts.size()), joinServices(r.info->d),
-                     r.info->d.sign.label(), r.info->d.parentLabel()});
+                     r.info->d.sign.label(), r.info->d.parentLabel(), std::to_string(p.bytes.in),
+                     std::to_string(p.bytes.out)});
             }
             break;
         case 4:
@@ -2834,11 +2969,12 @@ void App::exportCsv() {
             break;
         case 5:
             row({"Ultima_vez", "Primera_vez", "Proceso", "Proto", "IP remota", "Puerto", "Host", "Organizacion", "Pais",
-                 "Conexiones", "Ruta"});
+                 "Conexiones", "Recibido_B", "Enviado_B", "Ruta"});
             if (histStale_) rebuildHistory();
             for (const HistoryRow* h : histRows_)
                 row({fmtDateTime(h->last), fmtDateTime(h->first), h->proc, protoName(h->proto), h->ip,
-                     std::to_string(h->port), h->host, h->org, h->country, std::to_string(h->count), h->path});
+                     std::to_string(h->port), h->host, h->org, h->country, std::to_string(h->count),
+                     std::to_string(h->in), std::to_string(h->out), h->path});
             break;
         default:
             row({"Hora", "Evento", "Proto", "Proceso", "PID", "Destino", "Host", "Servicio", "Detalle"});

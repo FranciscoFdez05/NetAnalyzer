@@ -20,6 +20,7 @@
 #include "core/resolver.h"
 #include "core/rules.h"
 #include "core/tracker.h"
+#include "core/traffic.h"
 #include "core/virustotal.h"
 
 struct ImFont;
@@ -52,6 +53,7 @@ public:
         int vtPerMinute = 4;       // límites del plan gratuito
         int vtPerDay = 500;
         std::vector<Rule> rules;
+        bool traffic = true;       // medir bytes (solo tiene efecto con administrador)
         bool history = false;      // guardar el historial en disco (opt-in)
         int historyDays = 30;      // cuánto se conserva
         bool newCountry = true;    // avisar si un programa habla con un país nuevo (con el historial activo)
@@ -73,6 +75,7 @@ public:
     AppFonts fonts;
     float scale = 1.0f;
     std::function<void()> onAlert;  // aparece una IP o un ejecutable malicioso
+    std::function<void(std::string& err)> onRestartElevated;
 
 private:
     // Lo que se sabe de cada IP y proceso. Se calcula una vez y lo comparten todas las filas (cientos de
@@ -106,6 +109,11 @@ private:
     bool mutedRow() const;  // con hay_ ya relleno
     bool hasRules(Rule::Action a) const;
     void evalRules(const LiveConn& lc, const HostIntel& host, const ProcIntel& proc, double now, bool& ruled);
+    void updateTraffic(bool updated);
+    int trafficColumnFlags() const;
+    void trafficCells(int first, const Bytes& b);  // tres columnas seguidas: bajada, subida y total
+    void askAdmin(const char* why);
+    void drawAdminPrompt();
     void recordHistory(double now);
     void flushHistory();
     void checkNewCountries();
@@ -180,6 +188,13 @@ private:
     static constexpr size_t kMaxAlertLog = 500, kMaxAlerted = 20000;
     std::deque<AlertEntry> alertLog_;  // las más recientes, delante
 
+    TrafficMonitor traffic_;
+    double trafficTried_ = -1e9;
+    std::string trafficError_;
+    std::string adminWhy_;
+    bool adminRequested_ = false;
+    const bool elevated_ = isElevated();
+
     // Historial: lo acumulado desde la última escritura y lo que muestra la pestaña
     struct HistPending { double first = 0, last = 0; int64_t count = 0, in = 0, out = 0; };
     using HistKey = std::tuple<int, std::string, IpAddr, uint16_t, Proto>;  // PID, proceso, IP, puerto
@@ -188,7 +203,7 @@ private:
     uint64_t lastHistGen_ = 0;
     std::vector<HistoryRow> histData_;
     std::vector<const HistoryRow*> histRows_;
-    bool histTruncated_ = false, histLoaded_ = false, histStale_ = true, histClearRequested_ = false;
+    bool histTruncated_ = false, histLoaded_ = false, histStale_ = true, histClearRequested_ = false, histHasBytes_ = false;
     SortState histSort_;
 
     // Editor de reglas

@@ -173,6 +173,24 @@ std::unique_ptr<Collector> Collector::create() { return std::make_unique<WinColl
 
 bool isElevated() { return IsUserAnAdmin() != FALSE; }
 
+bool restartElevated(std::string& err) {
+    std::vector<wchar_t> path(32768);
+    if (!GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()))) {
+        err = "no se encontró el ejecutable";
+        return false;
+    }
+    SHELLEXECUTEINFOW info{};
+    info.cbSize = sizeof info;
+    info.fMask = SEE_MASK_NOASYNC;
+    info.lpVerb = L"runas";
+    info.lpFile = path.data();
+    info.nShow = SW_SHOWNORMAL;
+    if (ShellExecuteExW(&info)) return true;
+    const DWORD e = GetLastError();
+    err = e == ERROR_CANCELLED ? "permiso denegado" : "no se pudo abrir (error " + std::to_string(e) + ")";
+    return false;
+}
+
 const char* privilegeHint() { return ""; }  // en Windows se ven todas las conexiones sin admin
 
 bool killProcess(int pid, std::string& err) {
@@ -238,7 +256,9 @@ std::string processPath(int pid) {
 }
 
 void openInBrowser(const std::string& url) {
-    ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    // Con administrador se abre a través del Explorador, que no lo es: así el navegador no hereda los privilegios.
+    if (isElevated()) ShellExecuteA(nullptr, "open", "explorer.exe", ("\"" + url + "\"").c_str(), nullptr, SW_SHOWNORMAL);
+    else ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 std::string configFilePath() {

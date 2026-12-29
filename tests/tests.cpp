@@ -31,6 +31,7 @@
 #include "core/rules.h"
 #include "core/sha256.h"
 #include "core/tracker.h"
+#include "core/traffic.h"
 #include "core/virustotal.h"
 
 static int g_checks = 0, g_failures = 0;
@@ -513,6 +514,102 @@ static void testHistory() {
     CHECK(!ec);  // sin archivos abiertos
 }
 
+static void testTraffic() {
+    std::cout << "tráfico\n";
+    // Evento TCPv4 enviado: PID 7, 1500 bytes, destino 1.2.3.4:443, origen 10.0.0.2:50000.
+    const uint8_t v4[] = {7, 0, 0, 0, 0xDC, 5, 0, 0, 1, 2, 3, 4, 10, 0, 0, 2, 1, 0xBB, 0xC3, 0x50, 9, 9, 9, 9};
+    TrafficDelta d;
+    CHECK(parseTrafficEvent(10, v4, sizeof v4, d));
+    CHECK(d.proto == Proto::TCP && d.pid == 7 && d.out == 1500 && d.in == 0);
+    CHECK(d.a == ip("10.0.0.2") && d.aport == 50000 && d.b == ip("1.2.3.4") && d.bport == 443);
+    CHECK(parseTrafficEvent(43, v4, sizeof v4, d) && d.proto == Proto::UDP && d.in == 1500 && d.out == 0);
+    CHECK(!parseTrafficEvent(12, v4, sizeof v4, d));  // conexión, no datos
+    CHECK(!parseTrafficEvent(10, v4, 19, d) && !parseTrafficEvent(27, v4, sizeof v4, d));  // incompletos
+    std::vector<uint8_t> v6(8 + 32 + 4);
+    v6[0] = 7;
+    v6[4] = 100;
+    v6[8 + 15] = 1;
+    v6[24 + 15] = 2;
+    v6[41] = 80;
+    v6[43] = 90;
+    CHECK(parseTrafficEvent(27, v6.data(), v6.size(), d));
+    CHECK(d.b == ip("::1") && d.a == ip("::2") && d.bport == 80 && d.aport == 90 && d.in == 100);
+
+    TrafficMonitor m;
+    TrafficDelta x{Proto::TCP, 7, ip("10.0.0.2"), ip("1.2.3.4"), 50000, 443, 0, 100};
+    m.add(x);
+    m.add(x);
+    const auto sum = m.take();
+    CHECK(sum.size() == 1 && sum[0].out == 200 && m.take().empty());
+
+    Tracker t;
+    std::vector<Conn> c = {mk(Proto::TCP, "10.0.0.2", 50000, "1.2.3.4", 443, "ESTABLISHED", 7, "a"),
+                           mk(Proto::TCP, "127.0.0.1", 1000, "127.0.0.1", 2000, "ESTABLISHED", 8, "cliente"),
+                           mk(Proto::TCP, "127.0.0.1", 2000, "127.0.0.1", 1000, "ESTABLISHED", 9, "servidor"),
+                           mk(Proto::UDP, "0.0.0.0", 5353, "0.0.0.0", 0, "", 7, "a")};
+    t.update(c, 100);
+    t.applyTraffic({}, 100);
+    t.update(c, 102);
+    t.applyTraffic({{Proto::TCP, 7, ip("10.0.0.2"), ip("1.2.3.4"), 50000, 443, 0, 1000},   // origen = local
+                    {Proto::TCP, 7, ip("1.2.3.4"), ip("10.0.0.2"), 443, 50000, 5000, 0},   // origen = remoto
+                    {Proto::TCP, 9, ip("127.0.0.1"), ip("127.0.0.1"), 1000, 2000, 50, 0},  // localhost: decide el PID
+                    {Proto::UDP, 7, ip("8.8.8.8"), ip("10.0.0.2"), 53, 5353, 70, 0}},
+                   102);
+    const Bytes& conn = t.live.at(keyOf(c[0])).bytes;
+    CHECK(conn.in == 5000 && conn.out == 1000);
+    CHECK(conn.rateIn > 1000 && conn.rateIn < 2500);  // 2500 B/s, suavizado
+    CHECK(t.live.at(keyOf(c[1])).bytes.total() == 0 && t.live.at(keyOf(c[2])).bytes.in == 50);
+    CHECK_EQ(t.live.at(keyOf(c[3])).bytes.in, uint64_t(70));
+    CHECK(t.hosts.at(ip("1.2.3.4")).bytes.total() == 6000);
+    CHECK(t.procs[7].bytes.in == 5070 && t.procs[8].bytes.total() == 0);
+    CHECK(t.bytes.in == 5070 && t.bytes.out == 1000);  // sin localhost
+    for (int i = 1; i < 20; ++i) t.applyTraffic({}, 102 + i * 2);
+    CHECK(conn.rateIn == 0 && conn.in == 5000);
+
+#ifdef _WIN32
+    // Con administrador se mide tráfico real; sin él tiene que fallar explicando por qué.
+    std::string err;
+    if (!isElevated()) {
+        CHECK(!m.start(err) && !m.running() && !err.empty());
+        return;
+    }
+    const bool started = m.start(err);
+    if (!started) std::cout << "  (no medido: " << err << ")\n";
+    if (!started) return;
+    SOCKET srv = socket(AF_INET, SOCK_STREAM, 0), cli = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t len = sizeof addr;
+    bind(srv, reinterpret_cast<sockaddr*>(&addr), sizeof addr);
+    listen(srv, 1);
+    getsockname(srv, reinterpret_cast<sockaddr*>(&addr), &len);
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    CHECK(connect(cli, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0);
+    SOCKET peer = accept(srv, nullptr, nullptr);
+    const std::vector<char> data(20000, 'x');
+    send(cli, data.data(), int(data.size()), 0);
+    std::vector<char> got(data.size());
+    recv(peer, got.data(), int(got.size()), MSG_WAITALL);
+    uint64_t in = 0, out = 0;
+    for (int i = 0; i < 50 && (in < data.size() || out < data.size()); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        for (const TrafficDelta& e : m.take()) {
+            if (e.pid != int(GetCurrentProcessId())) continue;
+            in += e.in;
+            out += e.out;
+        }
+    }
+    std::cout << "  medido: enviado " << out << ", recibido " << in << " (reales: " << data.size() << ")\n";
+    CHECK(in == data.size() && out == data.size());
+    closesocket(cli);
+    closesocket(peer);
+    closesocket(srv);
+    m.stop();
+    CHECK(!m.running());
+#endif
+}
+
 static void testProcInfo() {
     std::cout << "datos de procesos\n";
     const std::unordered_map<int, ProcEntry> fake = {
@@ -733,6 +830,7 @@ int main() {
     testBeacon();
     testProcInfo();
     testHistory();
+    testTraffic();
     testFileAndQueue();
     testVerdicts();
     ReputationTest::run();

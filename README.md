@@ -40,6 +40,8 @@ macOS aún no se han compilado ni probado en esos sistemas.
 - **Conexiones periódicas**: detecta los hosts a los que se llama a intervalos regulares
   ([más abajo](#conexiones-periódicas)).
 - **Reglas y alertas**: avisos propios a partir de cualquier filtro ([más abajo](#reglas-y-alertas)).
+- **Tráfico** (Windows, como administrador): KB/s y total de cada conexión, programa y host
+  ([más abajo](#tráfico)).
 - **Historial** en disco (opcional): a qué se conectó cada programa, también en días anteriores
   ([más abajo](#historial)).
 - **VirusTotal** (opcional, como en Process Explorer): marca en **rojo** las conexiones,
@@ -86,13 +88,25 @@ Una regla es un filtro con nombre. Se crean en la pestaña **Reglas y alertas**,
 
 El registro de alertas dura lo que la sesión y se puede exportar a CSV; las reglas se guardan en los ajustes.
 
+## Tráfico
+
+Las columnas **Bajada**, **Subida** y **Transferido** de *Conexiones*, *Hosts* y *Procesos*, y el total de la
+barra de estado, solo aparecen en **Windows y como administrador**. Al pulsar **Tráfico** sin serlo,
+NetAnalyzer ofrece reiniciarse con permisos. El resto funciona igual sin ellos.
+
+- Los datos los da el propio Windows (ETW), sin instalar controladores. Solo se ven cantidades, no el contenido.
+- Se cuenta desde que se empieza a medir, no desde que se abrió la conexión.
+- El tráfico UDP (QUIC, DNS...) se suma al programa y a su socket. Solo se suma al host si también hay o hubo
+  una conexión TCP con él, y no queda en el historial, porque esos sockets no tienen destino fijo.
+- Solo puede medir una ventana de NetAnalyzer a la vez.
+
 ## Historial
 
 Está **desactivado por defecto**, porque guarda a qué se conecta tu equipo. Se activa en la pestaña
 **Historial** y sirve para saber qué pasó cuando no estabas mirando.
 
 - Se guarda un resumen por hora de cada programa y destino: IP, puerto, nombre, organización, país y número de
-  conexiones. No se guarda contenido ni páginas visitadas, y localhost no se anota.
+  conexiones (y bytes, si se mide el tráfico). No se guarda contenido ni páginas visitadas, y localhost no se anota.
 - Es un archivo SQLite sin cifrar, `netanalyzer_historial.db`, en la carpeta de ajustes. No sale de tu equipo.
 - Se borra solo a los 30 días (o 7, 90 o 365). **Vaciar** lo borra en el momento.
 - Solo se anota mientras NetAnalyzer está abierto, aunque esté minimizado. Al desactivarlo, lo ya guardado se
@@ -300,6 +314,7 @@ cabecera. `core` no depende de `app`, y los tests solo enlazan con `core`.
 |---|---|
 | `src/app/main.cpp` | Ventana, tema, fuentes y bucle de dibujo (redibuja solo cuando hay datos o interacción) |
 | `src/app/app.cpp/.h` | Interfaz: tablas, gráficas, filtros, menús, exportación CSV |
+| `src/core/traffic.cpp/.h`, `src/platform/traffic_{win,none}.cpp` | Bytes por conexión (ETW en Windows) |
 | `src/core/tracker.cpp/.h` | Convierte muestreos en eventos y estadísticas por host y proceso |
 | `src/core/filter.cpp/.h` | Filtro global: texto libre, campos y exclusiones |
 | `src/core/rules.cpp/.h` | Reglas del usuario (avisar, silenciar, filtro guardado) |

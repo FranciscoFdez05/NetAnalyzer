@@ -28,6 +28,8 @@ public:
 
 // ---- utilidades dependientes del SO (collector_<so>.cpp)
 bool isElevated();
+// Abre otra copia del programa como administrador (Windows pide confirmación). false si se canceló o no se puede.
+bool restartElevated(std::string& err);
 const char* privilegeHint();  // aviso a mostrar cuando no hay privilegios ("" si no hace falta)
 bool killProcess(int pid, std::string& err);
 std::string processPath(int pid);  // ruta completa del ejecutable ("" si no hay acceso)

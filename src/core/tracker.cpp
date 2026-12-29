@@ -85,6 +85,66 @@ int Tracker::update(std::vector<Conn>& conns, double now) {
     return nEvents;
 }
 
+void Bytes::settle(double dt) {
+    in += newIn;
+    out += newOut;
+    if (dt > 0) {
+        // Media exponencial de unos 2 s: los eventos llegan a golpes y sin suavizar la cifra bailaría.
+        const double k = 1 - std::exp(-dt / 2);
+        rateIn += (double(newIn) / dt - rateIn) * k;
+        rateOut += (double(newOut) / dt - rateOut) * k;
+        if (rateIn < 1) rateIn = 0;
+        if (rateOut < 1) rateOut = 0;
+    }
+    newIn = newOut = 0;
+}
+
+void Tracker::applyTraffic(const std::vector<TrafficDelta>& deltas, double now) {
+    const double dt = lastTraffic_ > 0 ? now - lastTraffic_ : 0;
+    lastTraffic_ = now;
+    // Los sockets UDP de Windows no tienen destino: se reconocen por proceso, puerto local y familia.
+    std::unordered_map<uint64_t, LiveConn*> udp;
+    auto udpKey = [](int pid, uint16_t port, uint8_t family) {
+        return uint64_t(uint32_t(pid)) << 32 | uint64_t(port) << 8 | family;
+    };
+    if (!deltas.empty())
+        for (auto& [k, lc] : live)
+            if (lc.c.proto == Proto::UDP && !lc.c.hasRemote()) udp.emplace(udpKey(lc.c.pid, lc.c.lport, lc.c.laddr.family), &lc);
+
+    for (const TrafficDelta& d : deltas) {
+        LiveConn* conn = nullptr;
+        const IpAddr* remote = nullptr;
+        for (const bool swap : {false, true}) {
+            const IpAddr &l = swap ? d.b : d.a, &r = swap ? d.a : d.b;
+            const uint16_t lp = swap ? d.bport : d.aport, rp = swap ? d.aport : d.bport;
+            LiveConn* found = nullptr;
+            if (const auto it = live.find({d.proto, l, r, lp, rp, d.proto == Proto::UDP ? d.pid : 0}); it != live.end())
+                found = &it->second;
+            else if (d.proto == Proto::UDP)
+                if (const auto u = udp.find(udpKey(d.pid, lp, l.family)); u != udp.end()) found = u->second;
+            if (!found) continue;
+            // En localhost los dos extremos son sockets de este equipo: decide el PID.
+            if (conn && found->c.pid != d.pid) continue;
+            const bool sure = found->c.pid == d.pid;
+            conn = found;
+            remote = &r;
+            if (sure) break;
+        }
+        if (conn) conn->bytes.add(d);
+        const int pid = d.pid > 0 || !conn ? d.pid : conn->c.pid;
+        if (const auto p = procs.find(pid); p != procs.end()) p->second.bytes.add(d);
+        // Conexión ya olvidada: el remoto es el extremo que figure como host.
+        auto h = remote ? hosts.find(*remote) : hosts.find(d.b);
+        if (!remote && h == hosts.end()) h = hosts.find(d.a);
+        if (h != hosts.end()) h->second.bytes.add(d);
+        if (ipScope(d.a) != Scope::Loopback && ipScope(d.b) != Scope::Loopback) bytes.add(d);
+    }
+    for (auto& [k, lc] : live) lc.bytes.settle(dt);
+    for (auto& [ip, h] : hosts) h.bytes.settle(dt);
+    for (auto& [pid, p] : procs) p.bytes.settle(dt);
+    bytes.settle(dt);
+}
+
 ProcStats& Tracker::proc(const Conn& c) {
     ProcStats& p = procs[c.pid];
     p.pid = c.pid;

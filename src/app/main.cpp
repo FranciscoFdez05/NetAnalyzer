@@ -387,6 +387,11 @@ int main(int argc, char** argv) {
             if (!glfwGetWindowAttrib(win, GLFW_FOCUSED)) glfwRequestWindowAttention(win);
         };
 
+        app.onRestartElevated = [win](std::string& err) {
+            ImGui::SaveIniSettingsToDisk(ImGui::GetIO().IniFilename);  // la copia nueva los lee al abrirse
+            if (restartElevated(err)) glfwSetWindowShouldClose(win, GLFW_TRUE);
+        };
+
         // Redimensionar o descubrir la ventana obliga a redibujar aunque no haya datos nuevos.
         static bool damaged = true;
         glfwSetWindowRefreshCallback(win, [](GLFWwindow*) { damaged = true; });
