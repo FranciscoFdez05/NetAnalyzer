@@ -419,6 +419,10 @@ void settingsReadLine(ImGuiContext*, ImGuiSettingsHandler*, void* entry, const c
     else if (std::sscanf(line, "VtPerMinute=%d", &i) == 1) s->vtPerMinute = std::clamp(i, 1, 10000);
     else if (std::sscanf(line, "VtPerDay=%d", &i) == 1) s->vtPerDay = std::clamp(i, 1, 10000000);
     else if (std::strncmp(line, "VtKey=", 6) == 0) std::snprintf(s->vtKey, sizeof s->vtKey, "%s", line + 6);
+    else if (std::sscanf(line, "History=%d", &i) == 1) s->history = i != 0;
+    else if (std::sscanf(line, "HistoryDays=%d", &i) == 1) s->historyDays = std::clamp(i, 1, 3650);
+    else if (std::sscanf(line, "NewCountry=%d", &i) == 1) s->newCountry = i != 0;
+    else if (std::sscanf(line, "HistoryRange=%d", &i) == 1) s->historyRange = std::clamp(i, 0, 3);
     else if (Rule rule; std::strncmp(line, "Rule=", 5) == 0 && Rule::parse(line + 5, rule)) s->rules.push_back(std::move(rule));
 }
 
@@ -431,6 +435,8 @@ void settingsWriteAll(ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBuffer* b
                  s->hostsOnlyActive, s->groupByDomain, s->procsOnlyActive, s->spanIndex);
     buf->appendf("Reputation=%d\nVtEnabled=%d\nVtPerMinute=%d\nVtPerDay=%d\nVtKey=%s\n", s->reputation,
                  s->vtEnabled, s->vtPerMinute, s->vtPerDay, s->vtKey);
+    buf->appendf("History=%d\nHistoryDays=%d\nNewCountry=%d\nHistoryRange=%d\n", s->history, s->historyDays,
+                 s->newCountry, s->historyRange);
     for (const Rule& rule : s->rules) buf->appendf("Rule=%s\n", rule.serialize().c_str());
     buf->append("\n");
 }
@@ -450,15 +456,20 @@ const std::string& countryOf(const RepResult& rep, const VtResult& vt) {
 enum ProcCol { PC_Name, PC_Pid, PC_Signer, PC_Parent, PC_Vt, PC_Tcp, PC_Udp, PC_Listen, PC_Total, PC_Hosts, PC_Last, PC_Path,
                PC_Count };
 
+enum HistCol { YC_Last, YC_First, YC_Proc, YC_Ip, YC_Port, YC_Host, YC_Org, YC_Country, YC_Total, YC_Path, YC_Count };
+
 }  // namespace
 
-App::App(CollectorThread& collector, Resolver& resolver, VirusTotal& vt, Reputation& rep, ProcInfo& procInfo)
-    : collector_(collector), resolver_(resolver), vt_(vt), rep_(rep), procInfo_(procInfo) {
+App::App(CollectorThread& collector, Resolver& resolver, VirusTotal& vt, Reputation& rep, ProcInfo& procInfo, History& history)
+    : collector_(collector), resolver_(resolver), vt_(vt), rep_(rep), procInfo_(procInfo), history_(history) {
+    histSort_ = {YC_Last, false};
     connSort_ = {CC_Since, false};
     hostSort_ = {HC_Total, false};
     procSort_ = {PC_Total, false};
     registerSettings();
 }
+
+App::~App() { flushHistory(); }
 
 void App::registerSettings() {
     ImGuiSettingsHandler h;
@@ -497,6 +508,7 @@ void App::poll() {
         lastError_ = snap.error;
         if (snap.error.empty()) {
             tracker_.update(snap.conns, snap.ts);
+            if (settings.history) recordHistory(snap.ts);
             lastPollTs_ = snap.ts;
             updated = true;
         }
@@ -507,6 +519,13 @@ void App::poll() {
     }
     const uint64_t gen = resolver_.generation();
     const double t = nowSeconds();
+    if (std::fabs(t - histFlushed_) > 10) flushHistory();
+    if (const uint64_t histGen = history_.generation(); histGen != lastHistGen_) {
+        lastHistGen_ = histGen;
+        checkNewCountries();
+        if (history_.takeResult(histData_, histTruncated_)) histStale_ = histLoaded_ = true;
+        dirty_ = true;
+    }
     const uint64_t vtGen = vt_.generation();
     const uint64_t repGen = rep_.generation();
     const uint64_t procGen = procInfo_.generation();
@@ -523,10 +542,102 @@ void App::poll() {
 }
 
 bool App::needsFrame() const {
-    return dirty_ || collector_.hasPending() ||
+    return dirty_ || collector_.hasPending() || history_.generation() != lastHistGen_ ||
            ((resolver_.generation() != lastNameGen_ || vt_.generation() != lastVtGen_ ||
              rep_.generation() != lastRepGen_ || procInfo_.generation() != lastProcGen_) &&
             nowSeconds() - lastNameRebuild_ > 0.5);
+}
+
+// ---- historial
+
+// Anota lo visto en este muestreo. Se hace en todos: una conexión corta puede no estar ya en el siguiente.
+void App::recordHistory(double now) {
+    for (auto& [k, lc] : tracker_.live) {
+        const Conn& c = lc.c;
+        // Localhost no aporta nada y el PID 0 de Windows son restos en TIME_WAIT sin dueño.
+        if (!c.hasRemote() || c.pid == 0 || ipScope(c.raddr) == Scope::Loopback) continue;
+        if (lc.st == LiveConn::St::Closed && lc.logged) continue;
+        HistPending& p = histPending_[{c.pid, c.pname, c.raddr, c.rport, c.proto}];
+        if (p.last == 0) p.first = now;
+        p.last = now;
+        if (!lc.logged) {
+            lc.logged = true;
+            ++p.count;
+            p.first = std::min(p.first, lc.firstSeen);
+        }
+    }
+}
+
+void App::flushHistory() {
+    histFlushed_ = nowSeconds();
+    if (histPending_.empty()) return;
+    std::vector<HistoryRow> rows;
+    rows.reserve(histPending_.size());
+    for (const auto& [key, p] : histPending_) {
+        const auto& [pid, name, ip, port, proto] = key;
+        HistoryRow r;
+        r.ip = ip.str();
+        const HostIntel& host = hostIntel(ip, r.ip);
+        r.proc = name;
+        r.path = procIntel(pid, name).path;
+        r.host = host.name;
+        r.org = orgOf(host.rep, host.vt);
+        r.country = countryOf(host.rep, host.vt);
+        r.port = port;
+        r.proto = proto;
+        r.first = p.first;
+        r.last = p.last;
+        r.count = p.count;
+        r.in = p.in;
+        r.out = p.out;
+        rows.push_back(std::move(r));
+    }
+    histPending_.clear();
+    history_.add(std::move(rows));
+}
+
+void App::checkNewCountries() {
+    for (const HistoryRow& h : history_.takeNewCountries()) {
+        if (!settings.newCountry) continue;
+        fillHistory(h);
+        if (mutedRow()) continue;
+        alert("pais\n" + h.proc + "\n" + h.country, false, "País nuevo: " + h.country,
+              h.proc + " -> " + fmtAddr(h.ip, uint16_t(h.port), h.ip.find(':') != std::string::npos) +
+                  (h.host.empty() ? h.org.empty() ? "" : " (" + h.org + ")" : " (" + h.host + ")"),
+              "proc:=" + quoteTerm(h.proc) + " pais:" + h.country);
+    }
+}
+
+void App::fillHistory(const HistoryRow& h) {
+    hay_.clear();
+    hay_.add(Field::Proto, protoName(h.proto));
+    hay_.add(Field::Proc, h.proc);
+    hay_.add(Field::Ip, h.ip);
+    hay_.add(Field::Port, std::to_string(h.port));
+    hay_.add(Field::Service, serviceName(uint16_t(h.port), h.proto));
+    hay_.add(Field::Host, h.host);
+    hay_.add(Field::Org, h.org);
+    hay_.add(Field::Country, h.country);
+    hay_.add(Field::Path, h.path);
+}
+
+void App::queryHistory() {
+    static const double kRanges[] = {86400, 7 * 86400.0, 30 * 86400.0, 1e10};
+    histQueried_ = nowSeconds();
+    history_.query(std::max(0.0, histQueried_ - kRanges[settings.historyRange]));
+}
+
+void App::rebuildHistory() {
+    histStale_ = false;
+    histRows_.clear();
+    for (const HistoryRow& h : histData_) {
+        if (!query_.empty()) {
+            fillHistory(h);
+            if (!query_.match(hay_)) continue;
+        }
+        histRows_.push_back(&h);
+    }
+    histSort_.dirty = true;
 }
 
 void App::background() {
@@ -700,6 +811,7 @@ bool App::passConn(const Conn& c) const {
 
 void App::parseFilter() {
     query_.parse(filter_);
+    histStale_ = true;
     dirty_ = true;
 }
 
@@ -1047,6 +1159,7 @@ void App::frame() {
         tracker_.setSampling(settings.interval, nowSeconds());
         resolver_.enabled = settings.dns;
         rep_.setEnabled(settings.reputation);
+        history_.configure(settings.history, settings.historyDays);
         applyVtSettings();
         dirty_ = true;
     }
@@ -1066,7 +1179,7 @@ void App::frame() {
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) exportCsv();
     if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) collector_.refreshNow();
     if (io.KeyCtrl && !io.KeyAlt)  // AltGr = Ctrl+Alt: no confundir con AltGr+número
-        for (int i = 0; i < 5; ++i)
+        for (int i = 0; i < kTabs; ++i)
             if (ImGui::IsKeyPressed(ImGuiKey(ImGuiKey_1 + i), false)) pendingTab_ = i;
     if (io.KeyCtrl && !io.WantTextInput && currentTab_ == 0 && ImGui::IsKeyPressed(ImGuiKey_C, false)) copySelectedConn();
 
@@ -1113,6 +1226,10 @@ void App::frame() {
         std::snprintf(label, sizeof label, "Reglas y alertas  \xC2\xB7  %zu###rules", alertLog_.size());
         if (beginTab(label, 4)) {
             drawRules();
+            ImGui::EndTabItem();
+        }
+        if (beginTab("Historial###history", 5)) {
+            drawHistory();
             ImGui::EndTabItem();
         }
         pendingTab_ = -1;
@@ -2140,6 +2257,179 @@ void App::drawRules() {
     ImGui::EndTable();
 }
 
+void App::drawHistory() {
+    const double now = nowSeconds();
+    if (!histLoaded_ || now - histQueried_ > 15 || now < histQueried_) {
+        if (settings.history) flushHistory();
+        queryHistory();
+    }
+    if (histStale_) rebuildHistory();
+    const History::Status st = history_.status();
+
+    if (chip("Guardar historial", &settings.history, kGreen)) {
+        history_.configure(settings.history, settings.historyDays);
+        if (!settings.history) histPending_.clear();
+        histQueried_ = 0;
+        settingsChanged();
+    }
+    ImGui::SetItemTooltip("Guarda en este equipo a qué se conecta cada programa. Nada sale de él.");
+    ImGui::SameLine();
+    static const int kDays[] = {7, 30, 90, 365};
+    char preview[40];
+    std::snprintf(preview, sizeof preview, "Conservar %d días", settings.historyDays);
+    ImGui::SetNextItemWidth(170 * scale);
+    if (ImGui::BeginCombo("##days", preview)) {
+        for (int d : kDays) {
+            char item[24];
+            std::snprintf(item, sizeof item, "%d días", d);
+            if (ImGui::Selectable(item, d == settings.historyDays)) {
+                settings.historyDays = d;
+                history_.configure(settings.history, d);
+                histQueried_ = 0;
+                settingsChanged();
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("Lo más antiguo se borra solo. Al reducirlo, lo que sobra se elimina enseguida.");
+    ImGui::SameLine();
+    if (chip("Avisar de países nuevos", &settings.newCountry, kViolet)) settingsChanged();
+    ImGui::SetItemTooltip("Avisa cuando un programa habla con un país con el que no lo había hecho.\n"
+                          "Empieza un día después de ver el programa por primera vez. El país es el de registro\n"
+                          "de la red, según Team Cymru; no siempre es donde está el servidor.");
+    ImGui::SameLine();
+    vSeparator();
+    ImGui::SameLine();
+    static const char* kRangeNames[] = {"24 horas", "7 días", "30 días", "Todo"};
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2 * scale, ImGui::GetStyle().ItemSpacing.y));
+    for (int i = 0; i < 4; ++i) {
+        const bool sel = settings.historyRange == i;
+        if (sel) ImGui::PushStyleColor(ImGuiCol_Button, withAlpha(kAccent, 0.22f));
+        if (ImGui::Button(kRangeNames[i], ImVec2(76 * scale, 0)) && !sel) {
+            settings.historyRange = i;
+            histQueried_ = 0;
+            ImGui::MarkIniSettingsDirty();
+        }
+        if (sel) ImGui::PopStyleColor();
+        ImGui::SameLine();
+    }
+    ImGui::PopStyleVar();
+    ImGui::Dummy(ImVec2(4 * scale, 0));
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!st.exists);
+    if (ImGui::Button("Vaciar...")) histClearRequested_ = true;
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    if (!st.error.empty()) ImGui::TextColored(kRed, "Error del historial: %s", st.error.c_str());
+    else if (st.exists)
+        ImGui::TextDisabled("%zu destinos%s  \xC2\xB7  %s en disco", histRows_.size(),
+                            histTruncated_ ? " (solo los más recientes)" : "", fmtBytes(double(st.bytes)).c_str());
+
+    if (histClearRequested_) {
+        ImGui::OpenPopup("Vaciar historial");
+        histClearRequested_ = false;
+    }
+    if (ImGui::BeginPopupModal("Vaciar historial", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("¿Borrar todo el historial guardado?");
+        textMuted("No se puede deshacer.");
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Button, withAlpha(kRed, 0.75f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kRed);
+        if (ImGui::Button("Borrar", ImVec2(120 * scale, 0))) {
+            histPending_.clear();
+            history_.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopStyleColor(2);
+        ImGui::SameLine();
+        if (ImGui::Button("Cancelar", ImVec2(120 * scale, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
+    if (!st.exists && !settings.history) {
+        ImGui::Dummy(ImVec2(0, 12 * scale));
+        ImGui::TextUnformatted("El historial está desactivado.");
+        ImGui::TextDisabled("Actívalo para saber después a qué se conectó cada programa, aunque no estuvieras mirando.");
+        ImGui::TextDisabled("Se guarda solo en este equipo, un resumen por hora de cada programa y destino (sin contenido ni páginas),");
+        ImGui::TextDisabled("y se borra solo al cumplir el plazo. Quien use tu cuenta de este equipo podría leerlo.");
+        ImGui::TextDisabled("Solo se anota mientras NetAnalyzer está abierto, aunque esté minimizado.");
+        return;
+    }
+    const ImGuiTableFlags flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable | ImGuiTableFlags_Hideable |
+                                  ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter |
+                                  ImGuiTableFlags_BordersV | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
+                                  ImGuiTableFlags_SizingFixedFit;
+    if (!ImGui::BeginTable("history", YC_Count, flags)) return;
+    const float s = scale;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("Última vez", ImGuiTableColumnFlags_NoHide | ImGuiTableColumnFlags_DefaultSort |
+                                              ImGuiTableColumnFlags_PreferSortDescending, 130 * s, YC_Last);
+    ImGui::TableSetupColumn("Primera vez", 0, 130 * s, YC_First);
+    ImGui::TableSetupColumn("Proceso", 0, 170 * s, YC_Proc);
+    ImGui::TableSetupColumn("IP remota", 0, 140 * s, YC_Ip);
+    ImGui::TableSetupColumn("Puerto", 0, 90 * s, YC_Port);
+    ImGui::TableSetupColumn("Host / Dominio", 0, 250 * s, YC_Host);
+    ImGui::TableSetupColumn("Organización", 0, 220 * s, YC_Org);
+    ImGui::TableSetupColumn("País", 0, 40 * s, YC_Country);
+    ImGui::TableSetupColumn("Conexiones", ImGuiTableColumnFlags_PreferSortDescending, 85 * s, YC_Total);
+    ImGui::TableSetupColumn("Ruta del ejecutable", 0, 420 * s, YC_Path);
+    tableHeaders();
+    if (takeSort(histSort_.col, histSort_.asc, histSort_.dirty)) {
+        std::stable_sort(histRows_.begin(), histRows_.end(), [this](const HistoryRow* a, const HistoryRow* b) {
+            int c = 0;
+            switch (histSort_.col) {
+                case YC_Last: c = cmp3(a->last, b->last); break;
+                case YC_First: c = cmp3(a->first, b->first); break;
+                case YC_Proc: c = cmpStrI(a->proc, b->proc); break;
+                case YC_Ip: c = cmpStrI(a->ip, b->ip); break;
+                case YC_Port: c = cmp3(a->port, b->port); break;
+                case YC_Host: c = cmpStrI(a->host, b->host); break;
+                case YC_Org: c = cmpStrI(a->org, b->org); break;
+                case YC_Country: c = cmpStrI(a->country, b->country); break;
+                case YC_Total: c = cmp3(a->count, b->count); break;
+                case YC_Path: c = cmpStrI(a->path, b->path); break;
+            }
+            return histSort_.asc ? c < 0 : c > 0;
+        });
+    }
+    ImGuiListClipper clipper;
+    clipper.Begin(int(histRows_.size()));
+    std::string newFilter;  // se aplica al final: cambiarlo rehace histRows_
+    while (clipper.Step()) {
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const HistoryRow& h = *histRows_[size_t(i)];
+            ImGui::TableNextRow();
+            ImGui::PushID(i);
+            ImGui::TableSetColumnIndex(YC_Last);
+            ImGui::Selectable("##row", false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap);
+            if (ImGui::BeginPopupContextItem("##ctx")) {
+                if (ImGui::MenuItem("Copiar IP")) ImGui::SetClipboardText(h.ip.c_str());
+                if (!h.host.empty() && ImGui::MenuItem("Copiar host / dominio")) ImGui::SetClipboardText(h.host.c_str());
+                if (ImGui::MenuItem("Filtrar por esta IP")) newFilter = "ip:=" + h.ip;
+                if (!h.proc.empty() && ImGui::MenuItem("Filtrar por este proceso")) newFilter = "proc:=" + quoteTerm(h.proc);
+                if (ImGui::MenuItem("Buscar IP en ipinfo.io")) openInBrowser("https://ipinfo.io/" + h.ip);
+                ImGui::EndPopup();
+            }
+            ImGui::SameLine(0, 0);
+            ImGui::TextUnformatted(fmtDateTime(h.last).c_str());
+            if (ImGui::TableSetColumnIndex(YC_First)) textMuted(fmtDateTime(h.first).c_str());
+            if (ImGui::TableSetColumnIndex(YC_Proc)) ImGui::TextUnformatted(h.proc.empty() ? "?" : h.proc.c_str());
+            if (ImGui::TableSetColumnIndex(YC_Ip)) ImGui::TextUnformatted(h.ip.c_str());
+            if (ImGui::TableSetColumnIndex(YC_Port)) ImGui::Text("%s %d", protoName(h.proto), h.port);
+            if (ImGui::TableSetColumnIndex(YC_Host)) ImGui::TextColored(kLink, "%s", h.host.c_str());
+            if (ImGui::TableSetColumnIndex(YC_Org)) ImGui::TextUnformatted(h.org.c_str());
+            if (ImGui::TableSetColumnIndex(YC_Country)) textMuted(h.country.c_str());
+            if (ImGui::TableSetColumnIndex(YC_Total)) textRightInt(h.count);
+            if (ImGui::TableSetColumnIndex(YC_Path)) textMuted(h.path.c_str());
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndTable();
+    if (!newFilter.empty()) setFilter(newFilter);
+}
+
 void App::drawRuleEditor() {
     if (ruleRequested_) {
         ImGui::OpenPopup("Regla");
@@ -2468,7 +2758,7 @@ void App::toast(const std::string& msg, bool error) {
 }
 
 void App::exportCsv() {
-    static const char* tabNames[] = {"conexiones", "hosts", "procesos", "eventos", "alertas"};
+    static const char* tabNames[] = {"conexiones", "hosts", "procesos", "eventos", "alertas", "historial"};
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
 #ifdef _WIN32
@@ -2541,6 +2831,14 @@ void App::exportCsv() {
         case 4:
             row({"Hora", "Motivo", "Detalle"});
             for (const AlertEntry& e : alertLog_) row({fmtClock(e.ts), e.source, e.text});
+            break;
+        case 5:
+            row({"Ultima_vez", "Primera_vez", "Proceso", "Proto", "IP remota", "Puerto", "Host", "Organizacion", "Pais",
+                 "Conexiones", "Ruta"});
+            if (histStale_) rebuildHistory();
+            for (const HistoryRow* h : histRows_)
+                row({fmtDateTime(h->last), fmtDateTime(h->first), h->proc, protoName(h->proto), h->ip,
+                     std::to_string(h->port), h->host, h->org, h->country, std::to_string(h->count), h->path});
             break;
         default:
             row({"Hora", "Evento", "Proto", "Proceso", "PID", "Destino", "Host", "Servicio", "Detalle"});

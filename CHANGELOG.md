@@ -26,13 +26,15 @@
   catálogo; **proceso padre**, y **servicios** que contiene cada `svchost.exe`.
 - **Reglas y alertas**: pestaña nueva para avisar con cualquier filtro, silenciar avisos o guardar filtros, con
   registro de las alertas de la sesión. Menú *Filtros* junto al cuadro de búsqueda.
+- **Historial en disco** (opcional, desactivado por defecto): resumen por hora de cada programa y destino, con
+  caducidad y aviso cuando un programa habla con un país nuevo.
 - El filtro admite `firma:`, `padre:` y valores exactos con `=` (`ip:=1.2.3.4`).
 - **Filtro por campos**: `proc:`, `pid:`, `ip:`, `puerto:`, `host:`, `servicio:`, `estado:`, `org:`,
   `pais:`, `ruta:` y `proto:`, combinables con texto libre, exclusiones (`-estado:TIME_WAIT`) y
   términos literales entre comillas.
 - **Aviso de IPs y ejecutables maliciosos**: mensaje en la barra de estado y, si la ventana está en
   segundo plano o minimizada, aviso en la barra de tareas.
-- Atajos `Ctrl+1` a `Ctrl+5` para cambiar de pestaña y `Ctrl+C` (o *Copiar fila*) para copiar la
+- Atajos `Ctrl+1` a `Ctrl+6` para cambiar de pestaña y `Ctrl+C` (o *Copiar fila*) para copiar la
   conexión seleccionada.
 
 ### Rendimiento
@@ -51,6 +53,7 @@
 - Con la reputación desactivada se descargaban igualmente las listas al arrancar, y al activarla
   podían tardar hasta 10 minutos en descargarse.
 - Los nombres y organizaciones que fallaban (p. ej. sin red) no se volvían a consultar.
+- En Windows, los ajustes y las cachés no se guardaban si el nombre de usuario llevaba tildes o eñes.
 - Los archivos de caché se escriben de forma atómica: cerrar el programa a medias no los corrompe.
 
 ### Compilación

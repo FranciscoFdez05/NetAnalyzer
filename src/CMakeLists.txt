@@ -4,6 +4,7 @@ add_library(netanalyzer_core STATIC
   core/collector.cpp
   core/common.cpp
   core/filter.cpp
+  core/history.cpp
   core/http.cpp
   core/procinfo.cpp
   core/reputation.cpp
@@ -25,7 +26,7 @@ endif()
 # Los includes se escriben relativos a src/: #include "core/common.h"
 target_include_directories(netanalyzer_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(netanalyzer_core PUBLIC NETANALYZER_VERSION="${PROJECT_VERSION}")
-target_link_libraries(netanalyzer_core PUBLIC Threads::Threads PRIVATE nlohmann_json)
+target_link_libraries(netanalyzer_core PUBLIC Threads::Threads PRIVATE nlohmann_json sqlite3)
 if(WIN32)
   target_link_libraries(netanalyzer_core PUBLIC iphlpapi ws2_32 dnsapi shell32 winhttp bcrypt
                                                 advapi32 crypt32 wintrust)

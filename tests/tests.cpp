@@ -25,6 +25,7 @@
 #include "core/collector.h"
 #include "core/common.h"
 #include "core/filter.h"
+#include "core/history.h"
 #include "core/procinfo.h"
 #include "core/reputation.h"
 #include "core/rules.h"
@@ -422,6 +423,96 @@ static void testBeacon() {
     CHECK_EQ(int(t.hosts.at(ip("1.1.1.1")).beacon.period), 30);
 }
 
+static void testHistory() {
+    std::cout << "historial\n";
+    CHECK_EQ(fmtBytes(0), std::string("0 B"));
+    CHECK_EQ(fmtBytes(1536), std::string("1.5 KB"));
+    CHECK_EQ(fmtBytes(1023.9), std::string("1.0 KB"));
+    CHECK_EQ(fmtBytes(250.0 * 1024 * 1024), std::string("250 MB"));
+
+    // Carpeta con tildes: las rutas van en UTF-8.
+    const auto dir = std::filesystem::temp_directory_path() / std::filesystem::u8path("netanalyzer_prueba_ñ");
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir);
+    const std::string path = (dir / "h.db").u8string();
+    const double day = 86400, t0 = 1.8e9;  // múltiplo exacto de una hora
+    auto row = [](const char* proc, const char* rip, const char* country, double t) {
+        HistoryRow r;
+        r.proc = proc;
+        r.ip = rip;
+        r.country = country;
+        r.port = 443;
+        r.first = r.last = t;
+        r.count = 1;
+        r.in = 100;
+        return r;
+    };
+    {
+        HistoryDb db;
+        CHECK(db.open(path));
+        std::vector<HistoryRow> fresh;
+        CHECK(db.write({row("a.exe", "1.1.1.1", "", t0)}, &fresh));
+        HistoryRow later = row("a.exe", "1.1.1.1", "US", t0 + 60);  // el país llega después
+        later.host = "uno";
+        CHECK(db.write({later, row("a.exe", "1.1.1.1", "", t0 + 7200)}, &fresh));
+        std::vector<HistoryRow> out;
+        CHECK(db.query(0, 100, out));
+        CHECK_EQ(out.size(), size_t(1));  // varias horas, un destino
+        CHECK(out[0].count == 3 && out[0].in == 300 && out[0].host == "uno" && out[0].country == "US");
+        CHECK(out[0].first == t0 && out[0].last == t0 + 7200);
+        CHECK(fresh.empty());
+
+        // País nuevo: solo si el programa ya lleva un día, y una vez.
+        CHECK(db.write({row("a.exe", "2.2.2.2", "DE", t0 + 3600)}, &fresh));
+        CHECK(fresh.empty());  // aún aprendiendo
+        CHECK(db.write({row("a.exe", "3.3.3.3", "US", t0 + 2 * day), row("b.exe", "3.3.3.3", "FR", t0 + 2 * day)}, &fresh));
+        CHECK(fresh.empty());  // país conocido; programa recién visto
+        CHECK(db.write({row("a.exe", "4.4.4.4", "FR", t0 + 2 * day), row("a.exe", "4.4.4.5", "FR", t0 + 2 * day)}, &fresh));
+        CHECK(fresh.size() == 1 && fresh[0].ip == "4.4.4.4");
+        fresh.clear();
+        CHECK(db.write({row("a.exe", "4.4.4.4", "FR", t0 + 2 * day + 10)}, &fresh));
+        CHECK(fresh.empty());
+
+        out.clear();
+        CHECK(db.query(t0 + day, 2, out) && out.size() == 2);  // límite
+        CHECK(db.purge(t0 + day));
+        out.clear();
+        CHECK(db.query(0, 100, out));
+        CHECK_EQ(out.size(), size_t(4));
+        CHECK(db.write({row("'; DROP TABLE visits;--", "5.5.5.5", "", t0 + 2 * day)}, nullptr));
+        CHECK(db.clear());
+        out.clear();
+        CHECK(db.query(0, 100, out) && out.empty());
+    }
+    {
+        std::ofstream((dir / "roto.db"), std::ios::binary) << std::string(4096, 'x');
+        HistoryDb bad;
+        CHECK(!bad.open((dir / "roto.db").u8string()) && !bad.error().empty());
+        CHECK(!bad.write({row("a", "1.1.1.1", "", t0)}, nullptr));
+    }
+    // Con hilo: lo pendiente se escribe al cerrar; sin activar no se crea ningún archivo.
+    const std::string path2 = (dir / "h2.db").u8string();
+    { History h(path2); h.add({row("a", "1.1.1.1", "", nowSeconds())}); }
+    CHECK(!std::filesystem::exists(dir / "h2.db"));
+    {
+        History h(path2);
+        h.configure(true, 30);
+        h.add({row("a", "1.1.1.1", "", nowSeconds()), row("viejo", "1.1.1.1", "", nowSeconds() - 40 * day)});
+    }
+    {
+        History h(path2);
+        h.query(0);
+        std::vector<HistoryRow> out;
+        bool cut = true, got = false;
+        for (int i = 0; i < 200 && !(got = h.takeResult(out, cut)); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(got && !cut && out.size() == 1 && out[0].proc == "a");  // lo de hace 40 días caducó
+    }
+    std::filesystem::remove_all(dir, ec);
+    CHECK(!ec);  // sin archivos abiertos
+}
+
 static void testProcInfo() {
     std::cout << "datos de procesos\n";
     const std::unordered_map<int, ProcEntry> fake = {
@@ -641,6 +732,7 @@ int main() {
     testRules();
     testBeacon();
     testProcInfo();
+    testHistory();
     testFileAndQueue();
     testVerdicts();
     ReputationTest::run();

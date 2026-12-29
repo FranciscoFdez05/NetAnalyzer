@@ -282,7 +282,7 @@ void setWindowIcon(GLFWwindow* win) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    int startTab = -1;  // --tab=0..4 abre directamente en esa pestaña
+    int startTab = -1;  // --tab=0..5 abre directamente en esa pestaña
     for (int i = 1; i < argc; ++i)
         if (std::strncmp(argv[i], "--tab=", 6) == 0) startTab = std::atoi(argv[i] + 6);
 #ifdef _WIN32
@@ -375,10 +375,12 @@ int main(int argc, char** argv) {
     ProcInfo* procInfo = new ProcInfo();
     {
         CollectorThread collector([] { glfwPostEmptyEvent(); });  // despierta la interfaz al llegar datos
-        App app(collector, *resolver, *vt, *rep, *procInfo);
+        const size_t slash = iniPath.find_last_of("/\\");
+        History history((slash == std::string::npos ? "" : iniPath.substr(0, slash + 1)) + "netanalyzer_historial.db");
+        App app(collector, *resolver, *vt, *rep, *procInfo, history);
         app.scale = layoutScale;
         app.fonts = fonts;
-        if (startTab >= 0 && startTab <= 4) app.selectTab(startTab);
+        if (startTab >= 0 && startTab < App::kTabs) app.selectTab(startTab);
 
         // Aviso en la barra de tareas si aparece algo malicioso con la ventana en segundo plano.
         app.onAlert = [win] {

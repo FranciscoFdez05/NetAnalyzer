@@ -21,6 +21,7 @@ struct LiveConn {
     St st = St::Active;
     bool baseline = false;  // ya existía cuando empezó la monitorización
     uint64_t seenTick = 0;  // último muestreo en el que apareció
+    bool logged = false;    // ya contada en el historial
 
     double age(double now) const {
         const double end = st == St::Closed ? closedAt : now;

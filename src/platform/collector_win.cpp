@@ -242,8 +242,8 @@ void openInBrowser(const std::string& url) {
 }
 
 std::string configFilePath() {
-    char path[MAX_PATH] = {0};
-    if (SUCCEEDED(SHGetFolderPathA(nullptr, CSIDL_APPDATA, nullptr, 0, path)))
-        return std::string(path) + "\\NetAnalyzer.ini";
+    wchar_t path[MAX_PATH] = {0};  // en UTF-8, como el resto de rutas: el nombre de usuario puede llevar tildes
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, path)))
+        return narrow(path) + "\\NetAnalyzer.ini";
     return "NetAnalyzer.ini";
 }

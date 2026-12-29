@@ -95,6 +95,8 @@ struct ConnKeyHash {
 double nowSeconds();  // segundos desde epoch (reloj de pared)
 std::string fmtDuration(double seconds);  // negativo -> "—"
 std::string fmtClock(double ts);
+std::string fmtDateTime(double ts);  // "2026-12-29 11:55"
+std::string fmtBytes(double bytes);  // "1.2 MB"
 std::string fmtClockMs(double ts);
 std::string fmtAddr(const std::string& ip, uint16_t port, bool v6);
 const char* serviceName(uint16_t port, Proto p);

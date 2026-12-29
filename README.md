@@ -40,6 +40,8 @@ macOS aún no se han compilado ni probado en esos sistemas.
 - **Conexiones periódicas**: detecta los hosts a los que se llama a intervalos regulares
   ([más abajo](#conexiones-periódicas)).
 - **Reglas y alertas**: avisos propios a partir de cualquier filtro ([más abajo](#reglas-y-alertas)).
+- **Historial** en disco (opcional): a qué se conectó cada programa, también en días anteriores
+  ([más abajo](#historial)).
 - **VirusTotal** (opcional, como en Process Explorer): marca en **rojo** las conexiones,
   IPs y procesos que los antivirus de VirusTotal detectan como maliciosos, y en **naranja**
   los sospechosos (ver más abajo).
@@ -83,6 +85,21 @@ Una regla es un filtro con nombre. Se crean en la pestaña **Reglas y alertas**,
 - Una IP maliciosa solo se silencia si la regla cubre a todos los programas y puertos que la usan.
 
 El registro de alertas dura lo que la sesión y se puede exportar a CSV; las reglas se guardan en los ajustes.
+
+## Historial
+
+Está **desactivado por defecto**, porque guarda a qué se conecta tu equipo. Se activa en la pestaña
+**Historial** y sirve para saber qué pasó cuando no estabas mirando.
+
+- Se guarda un resumen por hora de cada programa y destino: IP, puerto, nombre, organización, país y número de
+  conexiones. No se guarda contenido ni páginas visitadas, y localhost no se anota.
+- Es un archivo SQLite sin cifrar, `netanalyzer_historial.db`, en la carpeta de ajustes. No sale de tu equipo.
+- Se borra solo a los 30 días (o 7, 90 o 365). **Vaciar** lo borra en el momento.
+- Solo se anota mientras NetAnalyzer está abierto, aunque esté minimizado. Al desactivarlo, lo ya guardado se
+  puede seguir consultando hasta que caduque o lo vacíes.
+- **Avisar de países nuevos**: avisa la primera vez que un programa habla con un país. Empieza un día después de
+  ver el programa por primera vez y solo recuerda lo que siga en el historial. El país es el de registro de la
+  red, no siempre el del servidor.
 
 ## Procesos: firma, servicios y proceso padre
 
@@ -156,7 +173,7 @@ crea una cuenta en [virustotal.com](https://www.virustotal.com/gui/join-us) y c�
 | `Ctrl+P` | Pausar / reanudar |
 | `F5` | Muestrear ahora |
 | `Ctrl+S` | Exportar la pestaña actual a CSV |
-| `Ctrl+1` … `Ctrl+5` | Cambiar de pestaña |
+| `Ctrl+1` … `Ctrl+6` | Cambiar de pestaña |
 | `Ctrl+C` | Copiar la conexión seleccionada |
 
 ## De dónde salen los datos
@@ -182,7 +199,7 @@ en casi todas las distribuciones). En macOS el ejecutable no está firmado por A
 ## Compilar
 
 Hace falta **CMake ≥ 3.20** y un compilador C++17. La primera vez, CMake descarga GLFW,
-Dear ImGui e ImPlot (con versión y hash SHA-256 fijos). El ejecutable queda en `build/Release`.
+Dear ImGui, ImPlot y SQLite (con versión y hash SHA-256 fijos). El ejecutable queda en `build/Release`.
 
 ### Windows
 Requiere Visual Studio 2022 o posterior con la carga de trabajo *Desarrollo para el escritorio con C++*.
@@ -233,7 +250,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 | Opción | Efecto |
 |---|---|
-| `--tab=N` | Abre directamente la pestaña N (0 Conexiones, 1 Hosts, 2 Procesos, 3 Actividad, 4 Reglas y alertas) |
+| `--tab=N` | Abre directamente la pestaña N (0 Conexiones, 1 Hosts, 2 Procesos, 3 Actividad, 4 Reglas y alertas, 5 Historial) |
 
 ## Cómo se mide el "tiempo entre peticiones"
 
@@ -265,7 +282,7 @@ una apertura y la siguiente hacia esa misma IP.
 NetAnalyzer/
 ├── CMakeLists.txt        Configuración principal (versión, opciones, subdirectorios)
 ├── cmake/
-│   ├── Dependencies.cmake    GLFW, Dear ImGui, ImPlot y nlohmann/json (versión y hash fijos)
+│   ├── Dependencies.cmake    GLFW, Dear ImGui, ImPlot, SQLite y nlohmann/json (versión y hash fijos)
 │   └── CompilerWarnings.cmake  Avisos comunes del compilador
 ├── src/
 │   ├── app/              Interfaz gráfica (depende de ImGui)
@@ -287,6 +304,7 @@ cabecera. `core` no depende de `app`, y los tests solo enlazan con `core`.
 | `src/core/filter.cpp/.h` | Filtro global: texto libre, campos y exclusiones |
 | `src/core/rules.cpp/.h` | Reglas del usuario (avisar, silenciar, filtro guardado) |
 | `src/core/beacon.cpp/.h` | Detección de conexiones periódicas |
+| `src/core/history.cpp/.h` | Historial en disco (SQLite) con su propio hilo |
 | `src/core/procinfo.cpp/.h` | Firma, servicios y proceso padre, en segundo plano |
 | `src/core/collector.cpp/.h` | Hilo de muestreo e interfaz común de los recolectores |
 | `src/platform/collector_{win,linux,macos}.cpp` | Lectura de sockets específica de cada SO |

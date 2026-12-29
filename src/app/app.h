@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -13,6 +14,7 @@
 
 #include "core/collector.h"
 #include "core/filter.h"
+#include "core/history.h"
 #include "core/procinfo.h"
 #include "core/reputation.h"
 #include "core/resolver.h"
@@ -50,9 +52,17 @@ public:
         int vtPerMinute = 4;       // límites del plan gratuito
         int vtPerDay = 500;
         std::vector<Rule> rules;
+        bool history = false;      // guardar el historial en disco (opt-in)
+        int historyDays = 30;      // cuánto se conserva
+        bool newCountry = true;    // avisar si un programa habla con un país nuevo (con el historial activo)
+        int historyRange = 0;      // periodo que se muestra en la pestaña
     };
 
-    App(CollectorThread& collector, Resolver& resolver, VirusTotal& vt, Reputation& rep, ProcInfo& procInfo);
+    App(CollectorThread& collector, Resolver& resolver, VirusTotal& vt, Reputation& rep, ProcInfo& procInfo,
+        History& history);
+    ~App();
+
+    static constexpr int kTabs = 6;
 
     void background();         // con la ventana minimizada: acumula datos y vigila las alertas
     bool needsFrame() const;   // hay datos nuevos que dibujar
@@ -89,12 +99,18 @@ private:
                const std::string& filter);
     // Rellenan hay_ con los datos de una fila para pasarla por un filtro o una regla.
     void fillConn(const Conn& c, const HostIntel& host, const ProcIntel& proc);
+    void fillHistory(const HistoryRow& h);
     void fillProc(const ProcStats& p, const ProcIntel& info);
     bool muted(const Rule& r, const HostStats& h, const HostIntel& info);
     bool mutedHost(const HostStats& h, const HostIntel& info);
     bool mutedRow() const;  // con hay_ ya relleno
     bool hasRules(Rule::Action a) const;
     void evalRules(const LiveConn& lc, const HostIntel& host, const ProcIntel& proc, double now, bool& ruled);
+    void recordHistory(double now);
+    void flushHistory();
+    void checkNewCountries();
+    void queryHistory();
+    void rebuildHistory();  // filtra y ordena histRows_
     void editRule(int index, const Rule& r);  // index -1: nueva
     std::string connText(const Conn& c);
     void copySelectedConn();
@@ -122,6 +138,7 @@ private:
     void drawProcesses();
     void drawActivity();
     void drawRules();
+    void drawHistory();
     void drawFiltersButton();
     void drawRuleEditor();
     void drawEventsTable(const char* id, const std::vector<EventRow>& rows, bool compact);
@@ -144,6 +161,7 @@ private:
     VirusTotal& vt_;
     Reputation& rep_;
     ProcInfo& procInfo_;
+    History& history_;
     Tracker tracker_;
     uint64_t lastVtGen_ = 0, lastRepGen_ = 0, lastProcGen_ = 0;
     int vtAlerts_ = 0, vtMalicious_ = 0, ruleHits_ = 0;  // sin contar lo silenciado
@@ -161,6 +179,17 @@ private:
     std::unordered_set<std::string> alerted_;  // de lo que ya se avisó
     static constexpr size_t kMaxAlertLog = 500, kMaxAlerted = 20000;
     std::deque<AlertEntry> alertLog_;  // las más recientes, delante
+
+    // Historial: lo acumulado desde la última escritura y lo que muestra la pestaña
+    struct HistPending { double first = 0, last = 0; int64_t count = 0, in = 0, out = 0; };
+    using HistKey = std::tuple<int, std::string, IpAddr, uint16_t, Proto>;  // PID, proceso, IP, puerto
+    std::map<HistKey, HistPending> histPending_;
+    double histFlushed_ = 0, histQueried_ = 0;
+    uint64_t lastHistGen_ = 0;
+    std::vector<HistoryRow> histData_;
+    std::vector<const HistoryRow*> histRows_;
+    bool histTruncated_ = false, histLoaded_ = false, histStale_ = true, histClearRequested_ = false;
+    SortState histSort_;
 
     // Editor de reglas
     int ruleIndex_ = -1;

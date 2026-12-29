@@ -84,6 +84,32 @@ double nowSeconds() {
     return duration<double>(system_clock::now().time_since_epoch()).count();
 }
 
+std::string fmtDateTime(double ts) {
+    if (ts <= 0) return {};
+    const std::time_t t = std::time_t(ts);
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    char buf[32];
+    std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M", &tm);
+    return buf;
+}
+
+std::string fmtBytes(double b) {
+    static const char* units[] = {"B", "KB", "MB", "GB", "TB"};
+    int u = 0;
+    while (b >= 1023.5 && u < 4) {
+        b /= 1024;
+        ++u;
+    }
+    char buf[32];
+    std::snprintf(buf, sizeof buf, u == 0 || b >= 99.95 ? "%.0f %s" : "%.1f %s", b, units[u]);
+    return buf;
+}
+
 std::string fmtDuration(double s) {
     char buf[32];
     if (s < 0) return "—";

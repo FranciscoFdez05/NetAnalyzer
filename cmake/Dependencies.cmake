@@ -1,6 +1,7 @@
 # Dependencias externas: se descargan solas la primera vez, con versión y hash fijos.
 #   glfw   -> ventana y entrada
 #   imgui  -> interfaz (incluye ImPlot, se compila como una sola biblioteca estática)
+#   sqlite3 -> historial en disco (se compila dentro del ejecutable)
 #   nlohmann_json -> leer las respuestas de VirusTotal (un único header)
 include(FetchContent)
 if(POLICY CMP0135)
@@ -21,7 +22,10 @@ FetchContent_Declare(imgui
 FetchContent_Declare(implot
   URL https://github.com/epezent/implot/archive/refs/tags/v0.16.tar.gz
   URL_HASH SHA256=961df327d8a756304d1b0a67316eebdb1111d13d559f0d3415114ec0eb30abd1)
-FetchContent_MakeAvailable(glfw imgui implot)
+FetchContent_Declare(sqlite
+  URL https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip
+  URL_HASH SHA256=c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782)
+FetchContent_MakeAvailable(glfw imgui implot sqlite)
 
 find_package(OpenGL REQUIRED)
 find_package(Threads REQUIRED)
@@ -42,6 +46,12 @@ target_link_libraries(imgui PUBLIC glfw OpenGL::GL)
 if(MSVC)
   target_compile_options(imgui PRIVATE /utf-8)
 endif()
+
+# ---- sqlite (sin CMakeLists propio: un único .c)
+add_library(sqlite3 STATIC ${sqlite_SOURCE_DIR}/sqlite3.c)
+target_include_directories(sqlite3 SYSTEM PUBLIC ${sqlite_SOURCE_DIR})
+target_compile_definitions(sqlite3 PRIVATE SQLITE_OMIT_LOAD_EXTENSION SQLITE_DQS=0 SQLITE_DEFAULT_MEMSTATUS=0)
+target_link_libraries(sqlite3 PUBLIC Threads::Threads)
 
 # ---- nlohmann/json
 set(NLOHMANN_INCLUDE_DIR ${CMAKE_BINARY_DIR}/_deps/nlohmann/include)
