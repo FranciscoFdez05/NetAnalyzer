@@ -413,7 +413,7 @@ El CI (`.github/workflows/build.yml`) compila y prueba en cada push a `main` y e
 | Windows ARM64 | `windows-11-arm` | `win-arm64-setup.exe`, `win-arm64-portable.exe` |
 | Linux x64 | `ubuntu-22.04` | `linux-x64.tar.gz` |
 | Linux ARM64 | `ubuntu-22.04-arm` | `linux-arm64.tar.gz` |
-| macOS (universal) | `macos-15` | — |
+| macOS (universal) | `macos-15-intel` | — |
 
 En Windows también instala y desinstala el resultado; en Linux abre la aplicación desde el paquete, en una pantalla virtual. En macOS solo compila y prueba.
 

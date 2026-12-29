@@ -135,7 +135,7 @@ jobs:
 
   macos:  # solo compila y prueba: no se publica ejecutable para macOS
     name: macOS (universal)
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
