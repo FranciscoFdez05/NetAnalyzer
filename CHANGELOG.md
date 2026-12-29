@@ -26,6 +26,8 @@
   catálogo; **proceso padre**, y **servicios** que contiene cada `svchost.exe`.
 - **Reglas y alertas**: pestaña nueva para avisar con cualquier filtro, silenciar avisos o guardar filtros, con
   registro de las alertas de la sesión. Menú *Filtros* junto al cuadro de búsqueda.
+- **Cerrar una conexión** y **bloquear una IP o un programa** en el cortafuegos de Windows, como administrador y
+  con confirmación. Pestaña *Bloqueos* para verlos y deshacerlos.
 - **Tráfico** por conexión, programa y host (KB/s y total) en Windows, ejecutando como administrador. Botón para
   reiniciar con permisos.
 - **Historial en disco** (opcional, desactivado por defecto): resumen por hora de cada programa y destino, con
@@ -36,7 +38,7 @@
   términos literales entre comillas.
 - **Aviso de IPs y ejecutables maliciosos**: mensaje en la barra de estado y, si la ventana está en
   segundo plano o minimizada, aviso en la barra de tareas.
-- Atajos `Ctrl+1` a `Ctrl+6` para cambiar de pestaña y `Ctrl+C` (o *Copiar fila*) para copiar la
+- Atajos `Ctrl+1` a `Ctrl+7` para cambiar de pestaña y `Ctrl+C` (o *Copiar fila*) para copiar la
   conexión seleccionada.
 
 ### Rendimiento

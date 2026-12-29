@@ -6,6 +6,7 @@ add_library(netanalyzer_core STATIC
   core/filter.cpp
   core/history.cpp
   core/http.cpp
+  core/netcontrol.cpp
   core/procinfo.cpp
   core/reputation.cpp
   core/resolver.cpp
@@ -18,13 +19,13 @@ add_library(netanalyzer_core STATIC
 # Recolector de sockets específico de cada SO.
 if(WIN32)
   target_sources(netanalyzer_core PRIVATE platform/collector_win.cpp platform/procinfo_win.cpp
-                                          platform/traffic_win.cpp)
+                                          platform/traffic_win.cpp platform/netcontrol_win.cpp)
 elseif(APPLE)
   target_sources(netanalyzer_core PRIVATE platform/collector_macos.cpp platform/procinfo_macos.cpp
-                                          platform/traffic_none.cpp)
+                                          platform/traffic_none.cpp platform/netcontrol_none.cpp)
 else()
   target_sources(netanalyzer_core PRIVATE platform/collector_linux.cpp platform/procinfo_linux.cpp
-                                          platform/traffic_none.cpp)
+                                          platform/traffic_none.cpp platform/netcontrol_none.cpp)
 endif()
 
 # Los includes se escriben relativos a src/: #include "core/common.h"
@@ -33,7 +34,7 @@ target_compile_definitions(netanalyzer_core PUBLIC NETANALYZER_VERSION="${PROJEC
 target_link_libraries(netanalyzer_core PUBLIC Threads::Threads PRIVATE nlohmann_json sqlite3)
 if(WIN32)
   target_link_libraries(netanalyzer_core PUBLIC iphlpapi ws2_32 dnsapi shell32 winhttp bcrypt
-                                                advapi32 crypt32 wintrust)
+                                                advapi32 crypt32 wintrust ole32 oleaut32)
   target_compile_definitions(netanalyzer_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00
                                                      _CRT_SECURE_NO_WARNINGS)
 else()

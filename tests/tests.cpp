@@ -26,6 +26,7 @@
 #include "core/common.h"
 #include "core/filter.h"
 #include "core/history.h"
+#include "core/netcontrol.h"
 #include "core/procinfo.h"
 #include "core/reputation.h"
 #include "core/rules.h"
@@ -610,6 +611,40 @@ static void testTraffic() {
 #endif
 }
 
+// Solo consulta el cortafuegos: los tests nunca añaden ni quitan reglas.
+static void testNetControl() {
+    std::cout << "cerrar y bloquear\n";
+    IpAddr a;
+    CHECK(parseIp("1.2.3.4", a) && a == ip("1.2.3.4"));
+    CHECK(parseIp("2001:db8::1", a) && a.family == 6);
+    CHECK(!parseIp("1.2.3", a) && !parseIp("", a) && !parseIp("1.2.3.0/24", a));
+
+    // Lo que dejaría una regla demasiado amplia o el equipo sin red no se puede bloquear.
+    CHECK(blockRefusal({false, "8.8.8.8"}).empty() && blockRefusal({false, "2606:4700::1111"}).empty());
+    for (const char* bad : {"", "*", "any", "LocalSubnet", "1.2.3.0/24", "1.1.1.1,2.2.2.2", "0.0.0.0", "::", "127.0.0.1",
+                            "::1", "224.0.0.251", "255.255.255.255", "fe80::1"})
+        CHECK(!blockRefusal({false, bad}).empty());
+    CHECK(blockRefusal({true, "C:\\Program Files\\x\\x.exe"}).empty());
+    CHECK(!blockRefusal({true, ""}).empty() && !blockRefusal({true, "x.exe"}).empty());
+    CHECK(!blockRefusal({true, "C:\\Windows\\System32\\SvcHost.exe"}).empty());
+    CHECK(blockWarning({false, "8.8.8.8"}).empty() && !blockWarning({false, "192.168.1.1"}).empty());
+    CHECK(blockWarning({true, "C:\\x\\x.exe"}).empty() && !blockWarning({true, "C:\\Windows\\explorer.exe"}).empty());
+    CHECK(blockRuleName({false, "1.2.3.4"}, true) != blockRuleName({false, "1.2.3.4"}, false));
+
+    std::string err;
+#ifdef _WIN32
+    CHECK(canCloseConnection(mk(Proto::TCP, "10.0.0.2", 5, "1.2.3.4", 443, "ESTABLISHED", 7, "a")));
+    CHECK(!canCloseConnection(mk(Proto::TCP, "::2", 5, "2001:db8::1", 443, "ESTABLISHED", 7, "a")));
+    CHECK(!canCloseConnection(mk(Proto::UDP, "10.0.0.2", 5, "1.2.3.4", 443, "", 7, "a")));
+    CHECK(!canCloseConnection(mk(Proto::TCP, "0.0.0.0", 80, "0.0.0.0", 0, "LISTEN", 7, "a")));
+    std::vector<Block> blocks;
+    bool on = true;
+    CHECK(listBlocks(blocks, on, err) && err.empty());
+#else
+    CHECK(!netControlSupported() && !addBlock({false, "8.8.8.8"}, err) && !err.empty());
+#endif
+}
+
 static void testProcInfo() {
     std::cout << "datos de procesos\n";
     const std::unordered_map<int, ProcEntry> fake = {
@@ -831,6 +866,7 @@ int main() {
     testProcInfo();
     testHistory();
     testTraffic();
+    testNetControl();
     testFileAndQueue();
     testVerdicts();
     ReputationTest::run();

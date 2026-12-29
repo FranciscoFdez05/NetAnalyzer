@@ -40,6 +40,8 @@ macOS aún no se han compilado ni probado en esos sistemas.
 - **Conexiones periódicas**: detecta los hosts a los que se llama a intervalos regulares
   ([más abajo](#conexiones-periódicas)).
 - **Reglas y alertas**: avisos propios a partir de cualquier filtro ([más abajo](#reglas-y-alertas)).
+- **Cerrar y bloquear** (Windows, como administrador): cortar una conexión o bloquear una IP o un programa en el
+  cortafuegos ([más abajo](#cerrar-y-bloquear)).
 - **Tráfico** (Windows, como administrador): KB/s y total de cada conexión, programa y host
   ([más abajo](#tráfico)).
 - **Historial** en disco (opcional): a qué se conectó cada programa, también en días anteriores
@@ -87,6 +89,21 @@ Una regla es un filtro con nombre. Se crean en la pestaña **Reglas y alertas**,
 - Una IP maliciosa solo se silencia si la regla cubre a todos los programas y puertos que la usan.
 
 El registro de alertas dura lo que la sesión y se puede exportar a CSV; las reglas se guardan en los ajustes.
+
+## Cerrar y bloquear
+
+Con el clic derecho sobre una conexión, un host o un proceso. Hace falta **Windows y administrador**, y siempre
+se pide confirmación.
+
+- **Cerrar esta conexión**: la corta en el acto, aunque el programa puede volver a conectarse. Windows solo lo
+  permite en TCP sobre IPv4.
+- **Bloquear esta IP** o **este programa**: crea dos reglas en el cortafuegos de Windows, de entrada y de salida.
+  **Siguen activas aunque cierres o borres NetAnalyzer.**
+- La pestaña **Bloqueos** muestra los que ha creado NetAnalyzer y permite quitarlos. También están en *Windows
+  Defender Firewall con seguridad avanzada*, en el grupo `NetAnalyzer`. Las demás reglas no se tocan.
+- No se pueden bloquear `svchost.exe` y otros procesos esenciales de Windows, ni localhost.
+- El bloqueo por programa va por ruta: si una actualización lo cambia de carpeta, deja de aplicarse.
+- Si usas otro cortafuegos en lugar del de Windows, los bloqueos pueden no tener efecto.
 
 ## Tráfico
 
@@ -187,7 +204,7 @@ crea una cuenta en [virustotal.com](https://www.virustotal.com/gui/join-us) y c�
 | `Ctrl+P` | Pausar / reanudar |
 | `F5` | Muestrear ahora |
 | `Ctrl+S` | Exportar la pestaña actual a CSV |
-| `Ctrl+1` … `Ctrl+6` | Cambiar de pestaña |
+| `Ctrl+1` … `Ctrl+7` | Cambiar de pestaña |
 | `Ctrl+C` | Copiar la conexión seleccionada |
 
 ## De dónde salen los datos
@@ -264,7 +281,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 | Opción | Efecto |
 |---|---|
-| `--tab=N` | Abre directamente la pestaña N (0 Conexiones, 1 Hosts, 2 Procesos, 3 Actividad, 4 Reglas y alertas, 5 Historial) |
+| `--tab=N` | Abre directamente la pestaña N (0 Conexiones, 1 Hosts, 2 Procesos, 3 Actividad, 4 Reglas y alertas, 5 Historial, 6 Bloqueos) |
 
 ## Cómo se mide el "tiempo entre peticiones"
 
@@ -320,6 +337,7 @@ cabecera. `core` no depende de `app`, y los tests solo enlazan con `core`.
 | `src/core/rules.cpp/.h` | Reglas del usuario (avisar, silenciar, filtro guardado) |
 | `src/core/beacon.cpp/.h` | Detección de conexiones periódicas |
 | `src/core/history.cpp/.h` | Historial en disco (SQLite) con su propio hilo |
+| `src/core/netcontrol.cpp/.h`, `src/platform/netcontrol_{win,none}.cpp` | Cerrar conexiones y bloquear en el cortafuegos |
 | `src/core/procinfo.cpp/.h` | Firma, servicios y proceso padre, en segundo plano |
 | `src/core/collector.cpp/.h` | Hilo de muestreo e interfaz común de los recolectores |
 | `src/platform/collector_{win,linux,macos}.cpp` | Lectura de sockets específica de cada SO |

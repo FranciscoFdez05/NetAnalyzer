@@ -282,7 +282,7 @@ void setWindowIcon(GLFWwindow* win) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    int startTab = -1;  // --tab=0..5 abre directamente en esa pestaña
+    int startTab = -1;  // --tab=0..6 abre directamente en esa pestaña
     for (int i = 1; i < argc; ++i)
         if (std::strncmp(argv[i], "--tab=", 6) == 0) startTab = std::atoi(argv[i] + 6);
 #ifdef _WIN32

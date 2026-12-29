@@ -15,6 +15,7 @@
 #include "core/collector.h"
 #include "core/filter.h"
 #include "core/history.h"
+#include "core/netcontrol.h"
 #include "core/procinfo.h"
 #include "core/reputation.h"
 #include "core/resolver.h"
@@ -64,7 +65,7 @@ public:
         History& history);
     ~App();
 
-    static constexpr int kTabs = 6;
+    static constexpr int kTabs = 7;
 
     void background();         // con la ventana minimizada: acumula datos y vigila las alertas
     bool needsFrame() const;   // hay datos nuevos que dibujar
@@ -112,6 +113,12 @@ private:
     void updateTraffic(bool updated);
     int trafficColumnFlags() const;
     void trafficCells(int first, const Bytes& b);  // tres columnas seguidas: bajada, subida y total
+    // Acciones sobre la red: siempre pasan por drawActionPrompt() para confirmarlas.
+    enum class Action { Close, Block, Unblock };
+    void askAction(Action a, const Block& b);
+    void blockMenu(const Block& b, const char* label);
+    void drawActionPrompt();
+    void drawBlocks();
     void askAdmin(const char* why);
     void drawAdminPrompt();
     void recordHistory(double now);
@@ -187,6 +194,14 @@ private:
     std::unordered_set<std::string> alerted_;  // de lo que ya se avisó
     static constexpr size_t kMaxAlertLog = 500, kMaxAlerted = 20000;
     std::deque<AlertEntry> alertLog_;  // las más recientes, delante
+
+    Blocker blocker_;
+    uint64_t lastBlockGen_ = 0;
+    double blocksRead_ = -1e9;
+    Action action_ = Action::Close;
+    Block actionBlock_;
+    Conn actionConn_;
+    bool actionRequested_ = false;
 
     TrafficMonitor traffic_;
     double trafficTried_ = -1e9;

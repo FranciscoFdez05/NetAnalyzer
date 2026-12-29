@@ -17,6 +17,14 @@
 #include <sys/socket.h>
 #endif
 
+bool parseIp(const std::string& text, IpAddr& out) {
+    uint8_t b[16] = {0};
+    if (inet_pton(AF_INET, text.c_str(), b) == 1) out = IpAddr::fromV4(b);
+    else if (inet_pton(AF_INET6, text.c_str(), b) == 1) out = IpAddr::fromV6(b);
+    else return false;
+    return true;
+}
+
 bool IpAddr::isUnspecified() const {
     if (family == 0) return true;
     const size_t n = family == 4 ? 4 : 16;

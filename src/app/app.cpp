@@ -222,6 +222,11 @@ std::string joinServices(const ProcDetails& d) {
 // Término de filtro literal, aunque el nombre lleve espacios ("System Idle").
 std::string quoteTerm(const std::string& s) { return s.find(' ') == std::string::npos ? s : "\"" + s + "\""; }
 
+// El cortafuegos trata "::ffff:1.2.3.4" como lo que es: tráfico IPv4.
+Block ipBlock(const IpAddr& ip) {
+    return {false, ip.isV4Mapped() ? IpAddr::fromV4(ip.b.data() + 12).str() : ip.str()};
+}
+
 std::string pidText(int pid) { return pid >= 0 ? std::to_string(pid) : std::string(); }
 
 std::string eventDetail(const ConnEvent& e) {
@@ -522,6 +527,11 @@ void App::poll() {
     const uint64_t gen = resolver_.generation();
     const double t = nowSeconds();
     if (std::fabs(t - histFlushed_) > 10) flushHistory();
+    if (const uint64_t blockGen = blocker_.generation(); blockGen != lastBlockGen_) {
+        lastBlockGen_ = blockGen;
+        for (const Blocker::Message& m : blocker_.takeMessages()) toast(m.text, m.error);
+        dirty_ = true;
+    }
     if (const uint64_t histGen = history_.generation(); histGen != lastHistGen_) {
         lastHistGen_ = histGen;
         checkNewCountries();
@@ -545,6 +555,7 @@ void App::poll() {
 
 bool App::needsFrame() const {
     return dirty_ || collector_.hasPending() || history_.generation() != lastHistGen_ ||
+           blocker_.generation() != lastBlockGen_ ||
            ((resolver_.generation() != lastNameGen_ || vt_.generation() != lastVtGen_ ||
              rep_.generation() != lastRepGen_ || procInfo_.generation() != lastProcGen_) &&
             nowSeconds() - lastNameRebuild_ > 0.5);
@@ -614,6 +625,131 @@ void App::drawAdminPrompt() {
     if (ImGui::Button("Cancelar", ImVec2(120 * scale, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
         ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
+}
+
+// ---- cerrar y bloquear
+void App::askAction(Action a, const Block& b) {
+    if (!elevated_) {
+        askAdmin(a == Action::Close ? "Windows solo deja cerrar conexiones a un administrador."
+                                    : "Windows solo deja cambiar el cortafuegos a un administrador.");
+        return;
+    }
+    action_ = a;
+    actionBlock_ = b;
+    actionRequested_ = true;
+}
+
+void App::blockMenu(const Block& b, const char* label) {
+    if (!netControlSupported()) return;
+    const std::string no = blockRefusal(b);
+    if (ImGui::MenuItem(label, nullptr, false, no.empty())) askAction(Action::Block, b);
+    if (!no.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", no.c_str());
+}
+
+void App::drawActionPrompt() {
+    if (actionRequested_) {
+        ImGui::OpenPopup("Confirmar");
+        actionRequested_ = false;
+        if (action_ == Action::Block) blocker_.refresh();  // para saber si el cortafuegos está activo
+    }
+    ImGui::SetNextWindowSize(ImVec2(620 * scale, 0));
+    if (!ImGui::BeginPopupModal("Confirmar", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    const char* verb = "Cerrar conexión";
+    if (action_ == Action::Close) {
+        ImGui::TextWrapped("¿Cerrar la conexión de %s con %s?", actionConn_.pname.empty() ? "este programa" : actionConn_.pname.c_str(),
+                           fmtAddr(actionConn_.rstr, actionConn_.rport, false).c_str());
+        ImGui::TextDisabled("Se corta en el acto. El programa puede volver a conectarse enseguida.");
+    } else if (action_ == Action::Block) {
+        verb = "Bloquear";
+        ImGui::TextWrapped(actionBlock_.program ? "¿Impedir que este programa use la red?" : "¿Cortar toda comunicación con esta IP?");
+        ImGui::TextWrapped("%s", actionBlock_.target.c_str());
+        ImGui::Spacing();
+        ImGui::TextDisabled("Crea dos reglas en el cortafuegos de Windows (entrada y salida).");
+        ImGui::TextDisabled("Siguen activas al cerrar NetAnalyzer, hasta que las quites en la pestaña Bloqueos.");
+        ImGui::PushStyleColor(ImGuiCol_Text, kVtWarn);
+        if (const std::string w = blockWarning(actionBlock_); !w.empty()) ImGui::TextWrapped("%s", w.c_str());
+        if (const Blocker::State st = blocker_.state(); st.loaded && !st.firewallOn)
+            ImGui::TextWrapped("El cortafuegos de Windows está desactivado: la regla no tendrá efecto hasta que lo actives.");
+        ImGui::PopStyleColor();
+    } else {
+        verb = "Desbloquear";
+        ImGui::TextWrapped("¿Volver a permitir la conexión?");
+        ImGui::TextWrapped("%s", actionBlock_.target.c_str());
+        ImGui::TextDisabled("Quita del cortafuegos las reglas que creó NetAnalyzer.");
+    }
+    ImGui::Spacing();
+    const bool danger = action_ != Action::Unblock;
+    if (danger) {
+        ImGui::PushStyleColor(ImGuiCol_Button, withAlpha(kRed, 0.75f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kRed);
+    }
+    if (ImGui::Button(verb, ImVec2(150 * scale, 0))) {
+        if (action_ == Action::Block) {
+            blocker_.add(actionBlock_);
+        } else if (action_ == Action::Unblock) {
+            blocker_.remove(actionBlock_);
+        } else {
+            // Mientras se confirmaba pudo cerrarse y reutilizarse el puerto: tiene que seguir siendo la misma.
+            const auto it = tracker_.live.find(keyOf(actionConn_));
+            std::string err;
+            if (it == tracker_.live.end() || it->second.st == LiveConn::St::Closed || it->second.c.pid != actionConn_.pid)
+                toast("La conexión ya estaba cerrada");
+            else if (closeConnection(actionConn_, err)) toast("Conexión cerrada");
+            else toast("No se pudo cerrar: " + err, true);
+            collector_.refreshNow();
+        }
+        ImGui::CloseCurrentPopup();
+    }
+    if (danger) ImGui::PopStyleColor(2);
+    ImGui::SameLine();
+    if (ImGui::Button("Cancelar", ImVec2(120 * scale, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
+void App::drawBlocks() {
+    const double now = nowSeconds();
+    if (std::fabs(now - blocksRead_) > 30) {  // también se pueden cambiar desde Windows
+        blocksRead_ = now;
+        blocker_.refresh();
+    }
+    const Blocker::State st = blocker_.state();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("Bloqueos creados por NetAnalyzer en el cortafuegos de Windows. Las demás reglas no se muestran ni se tocan.");
+    if (!st.error.empty()) ImGui::TextColored(kRed, "No se pudo leer el cortafuegos: %s", st.error.c_str());
+    if (!st.firewallOn)
+        ImGui::TextColored(kVtWarn, "El cortafuegos de Windows está desactivado: estos bloqueos no tienen efecto.");
+    if (st.loaded && st.error.empty() && st.blocks.empty()) {
+        ImGui::Dummy(ImVec2(0, 8 * scale));
+        ImGui::TextUnformatted("No hay nada bloqueado.");
+        ImGui::TextDisabled("Para bloquear, haz clic derecho sobre una conexión, un host o un proceso.");
+        return;
+    }
+    const ImGuiTableFlags flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter |
+                                  ImGuiTableFlags_BordersV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
+    if (!ImGui::BeginTable("blocks", 4, flags)) return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("Tipo", 0, 0.8f);
+    ImGui::TableSetupColumn("Bloqueado", 0, 6.0f);
+    ImGui::TableSetupColumn("Estado", 0, 1.2f);
+    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_NoResize, 1.0f);
+    tableHeaders();
+    for (size_t i = 0; i < st.blocks.size(); ++i) {
+        const Block& b = st.blocks[i];
+        ImGui::TableNextRow();
+        ImGui::PushID(int(i));
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(b.program ? "Programa" : "IP");
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(b.target.c_str());
+        ImGui::TableNextColumn();
+        if (b.enabled) ImGui::TextColored(kRed, "bloqueado");
+        else textMuted("desactivado en Windows");
+        ImGui::TableNextColumn();
+        if (ImGui::SmallButton("Desbloquear...")) askAction(Action::Unblock, b);
+        ImGui::PopID();
+    }
+    ImGui::EndTable();
 }
 
 // ---- historial
@@ -1316,6 +1452,10 @@ void App::frame() {
             drawHistory();
             ImGui::EndTabItem();
         }
+        if (netControlSupported() && beginTab("Bloqueos###blocks", 6)) {
+            drawBlocks();
+            ImGui::EndTabItem();
+        }
         pendingTab_ = -1;
         ImGui::EndTabBar();
     }
@@ -1635,6 +1775,15 @@ void App::connMenu(const Conn& c, const std::string& host, const ProcIntel& proc
         editRule(-1, rule);
     }
     vtProcMenu(c.pid, c.pname, proc.vt, proc.path);
+    if (netControlSupported()) {
+        ImGui::Separator();
+        if (canCloseConnection(c) && ImGui::MenuItem("Cerrar esta conexión...")) {
+            actionConn_ = c;
+            askAction(Action::Close, {});
+        }
+        if (c.hasRemote()) blockMenu(ipBlock(c.raddr), "Bloquear esta IP...");
+        if (c.pid > 4) blockMenu({true, proc.path}, "Bloquear este programa...");
+    }
     if (c.pid > 4 && ImGui::MenuItem("Terminar proceso...")) requestKill(c.pid, c.pname);
 }
 
@@ -1837,6 +1986,7 @@ void App::drawHosts() {
                     if (ImGui::MenuItem("Buscar IP en ipinfo.io")) openInBrowser("https://ipinfo.io/" + h.ipStr);
                     if (h.scope == Scope::Public) ipIntelMenu(h.ipStr);
                     muteMenu(h.ipStr, *r.info);
+                    blockMenu(ipBlock(h.ip), "Bloquear esta IP...");
                     ImGui::EndPopup();
                 }
                 ImGui::SameLine(0, 0);
@@ -2120,6 +2270,7 @@ void App::drawProcesses() {
                 }
                 if (ImGui::MenuItem("Copiar nombre")) ImGui::SetClipboardText(name.c_str());
                 vtProcMenu(p.pid, p.name, row.info->vt, row.info->path);
+                if (p.pid > 4) blockMenu({true, row.info->path}, "Bloquear este programa...");
                 if (p.pid > 4 && ImGui::MenuItem("Terminar proceso...")) requestKill(p.pid, p.name);
                 ImGui::EndPopup();
             }
@@ -2790,6 +2941,7 @@ void App::drawModals() {
     }
     drawVtSettings();
     drawRuleEditor();
+    drawActionPrompt();
     drawAdminPrompt();
 }
 
@@ -2889,7 +3041,7 @@ void App::toast(const std::string& msg, bool error) {
 }
 
 void App::exportCsv() {
-    static const char* tabNames[] = {"conexiones", "hosts", "procesos", "eventos", "alertas", "historial"};
+    static const char* tabNames[] = {"conexiones", "hosts", "procesos", "eventos", "alertas", "historial", "bloqueos"};
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
 #ifdef _WIN32
@@ -2966,6 +3118,10 @@ void App::exportCsv() {
         case 4:
             row({"Hora", "Motivo", "Detalle"});
             for (const AlertEntry& e : alertLog_) row({fmtClock(e.ts), e.source, e.text});
+            break;
+        case 6:
+            row({"Tipo", "Bloqueado", "Activo"});
+            for (const Block& b : blocker_.state().blocks) row({b.program ? "programa" : "ip", b.target, b.enabled ? "1" : "0"});
             break;
         case 5:
             row({"Ultima_vez", "Primera_vez", "Proceso", "Proto", "IP remota", "Puerto", "Host", "Organizacion", "Pais",

@@ -32,6 +32,8 @@ struct IpAddr {
     bool operator<(const IpAddr& o) const { return family != o.family ? family < o.family : b < o.b; }
 };
 
+bool parseIp(const std::string& text, IpAddr& out);
+
 struct IpAddrHash {
     size_t operator()(const IpAddr& a) const noexcept {
         uint64_t lo, hi;  // dos palabras de 64 bits en vez de byte a byte
