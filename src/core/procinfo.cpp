@@ -19,7 +19,7 @@ std::string fileStamp(const std::string& path) {
     if (ec) return {};
     const auto time = std::filesystem::last_write_time(p, ec);
     if (ec) return {};
-    return std::to_string(size) + ":" + std::to_string(time.time_since_epoch().count());
+    return std::to_string(size) + ":" + std::to_string(static_cast<long long>(time.time_since_epoch().count()));
 }
 
 bool sameDetails(const ProcDetails& a, const ProcDetails& b) {
