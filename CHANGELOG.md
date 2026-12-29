@@ -1,67 +1,43 @@
 # Changelog
 
-## Sin publicar
+## 1.1.0 — 2026-12-29
 
-### Interfaz
-- Rediseño visual: tema oscuro neutro con un único color de acento, barra de título oscura en
-  Windows, fuente seminegrita para títulos y cabeceras, e iconos del sistema (Segoe Fluent Icons)
-  en los botones cuando están disponibles.
-- Barra de herramientas reorganizada: filtro con icono de búsqueda y botón para limpiarlo, y los
-  filtros de vista como interruptores ("chips") agrupados en *Mostrar* y *Análisis*.
-- Tarjetas de métricas rediseñadas, con minigráficas que se escalan a su rango para que se vean las
-  variaciones.
-- Tablas más legibles: protocolo como etiqueta, estado TCP con punto de color, filas nuevas,
-  cerradas o maliciosas marcadas con una franja lateral y un tinte más suave.
-- Pestañas con subrayado de acento, selector segmentado de la ventana de tiempo y barra de estado
-  fija con indicador "En vivo" / "Pausado".
-- Logo nuevo (`tools/make_logo.py`): icono del `.exe`, de la ventana y de la barra de tareas.
-- Columna **Ruta del ejecutable** en Conexiones y Procesos, sin necesidad de VirusTotal; también
-  en el filtro, el menú contextual y el CSV.
+### Cambiado
+- Rediseño visual: tema oscuro neutro con un único color de acento, barra de título oscura en Windows, tarjetas con minigráficas e iconos del sistema en los botones.
+- Barra de herramientas reorganizada: el filtro tiene un botón para limpiarlo, y las opciones de vista son interruptores agrupados en *Mostrar* y *Análisis*.
+- Tablas más legibles: el protocolo es una etiqueta, el estado TCP lleva un punto de color y las filas nuevas, cerradas o maliciosas se marcan con una franja lateral y un tinte más suave.
 - En Hosts, las columnas de intervalos pasan al final de la tabla.
+- Logo nuevo en el ejecutable, la ventana y la barra de tareas.
+- En reposo, la ventana solo se redibuja cuando hay datos o eventos, y como mínimo una vez por segundo.
+- La memoria ya no crece sin límite en sesiones largas: se olvidan los hosts y procesos inactivos más antiguos a partir de 5000 y 2000.
+- Las gráficas dibujan solo la ventana de tiempo visible y conservan los picos al agrupar muestras.
+- La descarga de Windows cambia de nombre: `NetAnalyzer.exe` pasa a ser `NetAnalyzer-1.1.0-win-x64-portable.exe`. Los ajustes de la 1.0.0 se conservan.
+- Al compilar desde el código, el ejecutable queda en `build/Release` en lugar de en la raíz del proyecto.
+- README rehecho en español e inglés, con capturas, y documentación completa en los dos idiomas.
 
-### Funciones
-- **Conexiones periódicas**: columna *Regularidad* en Hosts, que señala los destinos a los que se llama a
-  intervalos regulares, y término `periodico` en el filtro.
-- **Editor (firma digital)** de cada ejecutable en Windows, comprobado en local, incluidas las firmas por
-  catálogo; **proceso padre**, y **servicios** que contiene cada `svchost.exe`.
-- **Reglas y alertas**: pestaña nueva para avisar con cualquier filtro, silenciar avisos o guardar filtros, con
-  registro de las alertas de la sesión. Menú *Filtros* junto al cuadro de búsqueda.
-- **Cerrar una conexión** y **bloquear una IP o un programa** en el cortafuegos de Windows, como administrador y
-  con confirmación. Pestaña *Bloqueos* para verlos y deshacerlos.
-- **Tráfico** por conexión, programa y host (KB/s y total) en Windows, ejecutando como administrador. Botón para
-  reiniciar con permisos.
-- **Historial en disco** (opcional, desactivado por defecto): resumen por hora de cada programa y destino, con
-  caducidad y aviso cuando un programa habla con un país nuevo.
-- El filtro admite `firma:`, `padre:` y valores exactos con `=` (`ip:=1.2.3.4`).
-- **Filtro por campos**: `proc:`, `pid:`, `ip:`, `puerto:`, `host:`, `servicio:`, `estado:`, `org:`,
-  `pais:`, `ruta:` y `proto:`, combinables con texto libre, exclusiones (`-estado:TIME_WAIT`) y
-  términos literales entre comillas.
-- **Aviso de IPs y ejecutables maliciosos**: mensaje en la barra de estado y, si la ventana está en
-  segundo plano o minimizada, aviso en la barra de tareas.
-- Atajos `Ctrl+1` a `Ctrl+7` para cambiar de pestaña y `Ctrl+C` (o *Copiar fila*) para copiar la
-  conexión seleccionada.
+### Añadido
+- Instalador para Windows, `NetAnalyzer-1.1.0-win-x64-setup.exe`: no pide administrador, crea el acceso en el menú Inicio y actualiza la versión instalada. El programa sigue disponible como un único archivo portable.
+- Versiones para Windows de 32 bits (x86) y Windows en ARM, y paquetes para Linux x64 y ARM64.
+- **Reglas y alertas**: pestaña nueva para avisar cuando una conexión cumple un filtro, silenciar avisos o guardar filtros, con registro de las alertas de la sesión.
+- **Conexiones periódicas**: la columna *Regularidad* de Hosts señala los destinos a los que se llama a intervalos regulares. También se pueden buscar con `periodico`.
+- **Editor (firma digital)** de cada ejecutable en Windows, comprobado en tu equipo; **proceso padre**, y servicios que contiene cada `svchost.exe`.
+- **Tráfico** por conexión, programa y host (KB/s y total) en Windows, como administrador. Un botón reinicia el programa con permisos.
+- **Cerrar una conexión** y **bloquear una IP o un programa** en el cortafuegos de Windows, como administrador y con confirmación. Los bloqueos siguen activos al cerrar NetAnalyzer: se ven y se quitan en la pestaña *Bloqueos*.
+- **Historial en disco**, desactivado por defecto: resumen por hora de cada programa y destino, con caducidad y aviso cuando un programa habla con un país nuevo.
+- **Filtro por campos**: `proc:`, `pid:`, `ip:`, `puerto:`, `host:`, `servicio:`, `estado:`, `org:`, `pais:`, `ruta:`, `proto:`, `firma:` y `padre:`, combinables con texto libre, exclusiones (`-estado:TIME_WAIT`), textos entre comillas y valores exactos (`ip:=1.2.3.4`).
+- Aviso de IPs y ejecutables maliciosos en la barra de estado y, si la ventana está en segundo plano, en la barra de tareas.
+- Columna *Ruta del ejecutable* en Conexiones y Procesos, sin necesidad de VirusTotal.
+- Atajos `Ctrl+1` a `Ctrl+7` para cambiar de pestaña y `Ctrl+C` para copiar la conexión seleccionada.
+- *Licencias*, en la barra de estado: muestra la licencia del programa y las de las bibliotecas que incluye.
 
-### Rendimiento
-- En reposo solo se redibuja cuando hay datos o eventos, y como mínimo una vez por segundo.
-- Nombre, reputación y veredicto se calculan una vez por host y proceso, no por cada conexión, y los
-  registros de eventos solo cuando se ven.
-- Las gráficas dibujan solo la ventana visible y agrupan las muestras conservando los picos.
-- Solo se cargan los iconos que se usan: menos memoria.
-- La memoria ya no crece sin límite en sesiones largas: se olvidan los hosts y procesos inactivos más
-  antiguos a partir de 5000 y 2000.
-- La caché de VirusTotal se guarda sin bloquear la interfaz.
-
-### Correcciones
+### Corregido
 - La ventana de 1 hora solo mostraba 15 minutos con muestreo de 0,25 s.
 - En Windows se perdían los muestreos mientras se arrastraba la ventana.
-- Con la reputación desactivada se descargaban igualmente las listas al arrancar, y al activarla
-  podían tardar hasta 10 minutos en descargarse.
-- Los nombres y organizaciones que fallaban (p. ej. sin red) no se volvían a consultar.
+- Con la reputación desactivada se descargaban igualmente las listas negras al arrancar, y al activarla podían tardar hasta 10 minutos.
+- Los nombres y organizaciones que fallaban, por ejemplo sin red, no se volvían a consultar.
 - En Windows, los ajustes y las cachés no se guardaban si el nombre de usuario llevaba tildes o eñes.
-- Los archivos de caché se escriben de forma atómica: cerrar el programa a medias no los corrompe.
-
-### Compilación
-- El ejecutable se genera en `build/Release` en lugar de en la raíz del proyecto.
+- Cerrar el programa a medias ya no corrompe los archivos de caché.
+- El código vuelve a compilar en macOS. No se publica ejecutable para ese sistema.
 
 ## 1.0.0 — 2026-10-18
 

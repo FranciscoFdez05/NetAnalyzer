@@ -1,352 +1,315 @@
 <p align="center">
-  <img src="resources/logo.png" alt="NetAnalyzer" width="128">
+	<a href="README.md"><img src="https://img.shields.io/badge/Espa%C3%B1ol-238636?style=for-the-badge" alt="Español (idioma actual)" /></a>
+	<a href="README.en.md"><img src="https://img.shields.io/badge/English-30363D?style=for-the-badge" alt="Read in English" /></a>
+</p>
+
+<p align="center">
+	<img src="resources/logo.png" alt="Logo de NetAnalyzer" width="140" />
 </p>
 
 <h1 align="center">NetAnalyzer</h1>
 
 <p align="center">
-  <a href="https://github.com/FranciscoFdez05/NetAnalyzer/releases/latest"><img src="https://img.shields.io/github/v/release/FranciscoFdez05/NetAnalyzer?label=versi%C3%B3n" alt="Última versión"></a>
-  <a href="https://github.com/FranciscoFdez05/NetAnalyzer/actions/workflows/build.yml"><img src="https://github.com/FranciscoFdez05/NetAnalyzer/actions/workflows/build.yml/badge.svg" alt="Build"></a>
-  <img src="https://img.shields.io/badge/C%2B%2B-17-00599C" alt="C++17">
-  <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-0078D4" alt="Windows | Linux | macOS">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT"></a>
+	<a href="https://github.com/FranciscoFdez05/NetAnalyzer/releases/latest"><img src="https://img.shields.io/badge/versi%C3%B3n-1.1.0-3DDC97" alt="Versión 1.1.0" /></a>
+	<a href="https://github.com/FranciscoFdez05/NetAnalyzer/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/FranciscoFdez05/NetAnalyzer/build.yml?branch=main&label=CI&logo=github" alt="Estado del CI" /></a>
+	<a href="LICENSE"><img src="https://img.shields.io/badge/licencia-MIT-blue" alt="Licencia MIT" /></a>
 </p>
 
-Explorador de conexiones de red en tiempo real, al estilo de Process Explorer / TCPView,
-para **Windows, Linux y macOS**. Escrito en **C++17** con una interfaz gráfica acelerada
-por GPU ([Dear ImGui](https://github.com/ocornut/imgui) + [ImPlot](https://github.com/epezent/implot) + [GLFW](https://www.glfw.org/)).
-El resultado es un único ejecutable, sin instalar nada más.
+<p align="center">
+	<img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4" alt="Windows 10 y 11" />
+	<img src="https://img.shields.io/badge/Linux-compatible-E95420" alt="Compatible con Linux" />
+	<img src="https://img.shields.io/badge/arquitectura-x64%20%7C%20x86%20%7C%20ARM64-6E7681" alt="Arquitecturas x64, x86 y ARM64" />
+	<img src="https://img.shields.io/badge/C%2B%2B-17-00599C" alt="C++17" />
+	<img src="https://img.shields.io/badge/CMake-3.20%2B-064F8C" alt="CMake 3.20 o posterior" />
+</p>
 
-**Versión 1.0.0** ([cambios](CHANGELOG.md)). Probada en Windows 10/11; las versiones de Linux y
-macOS aún no se han compilado ni probado en esos sistemas.
+NetAnalyzer muestra en tiempo real qué programas de tu equipo usan la red, a qué hosts se conectan y cada cuánto lo hacen, al estilo de Process Explorer o TCPView. Es para quien quiere vigilar su propio equipo o investigar una conexión sospechosa. En Windows se puede instalar o usar como un único ejecutable portable.
 
-## Qué muestra
+> [!NOTE]
+> NetAnalyzer es un proyecto independiente. No es un producto oficial de VirusTotal ni está respaldado por esa empresa.
 
-- **Conexiones**: cada socket TCP/UDP con proceso, PID, origen, IP y puerto remoto,
-  servicio (https, dns, quic...), host o dominio, estado, ámbito (pública/privada/loopback),
-  duración y hora de inicio. Las nuevas aparecen en **verde** y las que se cierran en **rojo**.
-- **Hosts / IPs**: ranking de las IPs y dominios a los que más conexiones se hacen,
-  conexiones por minuto y **tiempo entre peticiones** (medio, último y mínimo), con
-  gráfica de barras de los principales destinos (por IP o agrupados por dominio).
-  El panel de detalle incluye un histograma de los intervalos y el historial de ese host.
-- **Procesos**: qué programas usan la red, cuántas conexiones TCP/UDP tienen y a cuántos hosts hablan.
-- **Actividad**: gráficas en vivo de conexiones nuevas por segundo y conexiones activas
-  (TCP y UDP), y un registro de eventos de apertura y cierre con el intervalo o la duración de cada una.
+<p align="center">
+	<img src="assets/preview.png" alt="Ventana principal de NetAnalyzer" width="840" />
+</p>
 
-- **Reputación** (sin API key, activada por defecto): marca en **rojo** o **naranja** las IPs
-  que aparecen en listas negras públicas y muestra la **organización** propietaria de cada IP.
-- **Quién es cada proceso**: editor que lo firma (o **sin firmar**), proceso que lo lanzó y, en
-  `svchost.exe`, los servicios de Windows que contiene ([más abajo](#procesos-firma-servicios-y-proceso-padre)).
-- **Conexiones periódicas**: detecta los hosts a los que se llama a intervalos regulares
-  ([más abajo](#conexiones-periódicas)).
-- **Reglas y alertas**: avisos propios a partir de cualquier filtro ([más abajo](#reglas-y-alertas)).
-- **Cerrar y bloquear** (Windows, como administrador): cortar una conexión o bloquear una IP o un programa en el
-  cortafuegos ([más abajo](#cerrar-y-bloquear)).
-- **Tráfico** (Windows, como administrador): KB/s y total de cada conexión, programa y host
-  ([más abajo](#tráfico)).
-- **Historial** en disco (opcional): a qué se conectó cada programa, también en días anteriores
-  ([más abajo](#historial)).
-- **VirusTotal** (opcional, como en Process Explorer): marca en **rojo** las conexiones,
-  IPs y procesos que los antivirus de VirusTotal detectan como maliciosos, y en **naranja**
-  los sospechosos (ver más abajo).
+## ✨ Características ✨
 
-Otras funciones: [filtro global](#filtro), aviso en la barra de tareas si aparece algo malicioso, menú contextual (copiar IP o host,
-filtrar, buscar la IP en ipinfo.io o VirusTotal, terminar el proceso), exportación a CSV
-de la pestaña actual y ajustes que se recuerdan entre sesiones.
+- **Conexiones**: cada socket TCP y UDP con su proceso, PID, IP y puerto, servicio, dominio, estado, ámbito y duración.
+- **Hosts / IPs**: destinos más frecuentes, conexiones por minuto y tiempo entre peticiones, con gráfica de barras, histograma e historial de cada host.
+- **Procesos**: qué programas usan la red, cuántas conexiones tienen y con cuántos hosts hablan.
+- **Actividad**: gráficas en vivo de conexiones nuevas y activas, y registro de aperturas y cierres.
+- **Reputación**: marca las IPs que están en listas negras públicas y muestra la organización propietaria, sin API key.
+- **VirusTotal** (opcional): comprueba IPs públicas y ejecutables con tu propia API key gratuita. Nunca sube archivos.
+- **Quién es cada proceso**: proceso padre y, en Windows, editor que firma el ejecutable y servicios que contiene cada `svchost.exe`.
+- **Conexiones periódicas**: señala los hosts a los que se llama a intervalos regulares.
+- **Reglas y alertas**: avisa, silencia o guarda filtros propios.
+- **Historial** (opcional): guarda en tu equipo un resumen por hora de cada programa y destino.
+- **Tráfico** (Windows, como administrador): velocidad y total de cada conexión, programa y host.
+- **Cerrar y bloquear** (Windows, como administrador): corta una conexión o bloquea una IP o un programa en el cortafuegos.
+- Filtro por campos, exportación a CSV, aviso en la barra de tareas si aparece algo malicioso y ajustes que se recuerdan entre sesiones.
 
-## Filtro
+La interfaz está solo en español.
 
-Los términos separados por espacios se combinan y se aplican a todas las pestañas:
+## 🖥 Requisitos
 
-| Ejemplo | Muestra |
-|---|---|
-| `chrome 443` | filas que contienen ambos textos, en cualquier columna |
-| `-svchost` | todo menos lo que contenga `svchost` |
-| `proc:chrome puerto:443` | solo en ese campo (`pid:` y `puerto:` exigen el valor exacto) |
-| `-estado:TIME_WAIT org:google` | exclusión por campo |
-| `ruta:"program files"` | texto con espacios |
-| `ip:=1.2.3.4` | valor exacto (sin `=`, `ip:1.2.3.4` también encuentra `1.2.3.45`) |
-| `firma:"sin firmar" ruta:appdata` | programas sin firma digital en AppData |
-| `periodico` | conexiones a intervalos regulares |
+**Para usarlo**
 
-Campos: `proc`, `pid`, `ip`, `puerto`, `host`, `servicio`, `estado`, `org`, `pais`, `ruta`, `proto`, `firma`, `padre`. `proc` también busca en los servicios de `svchost.exe` (`proc:dnscache`).
-
-## Reglas y alertas
-
-Una regla es un filtro con nombre. Se crean en la pestaña **Reglas y alertas**, desde el botón
-**Filtros** (guarda el filtro actual) o con el clic derecho sobre una conexión. Hay tres tipos:
-
-| Acción | Efecto |
-|---|---|
-| Avisar | Avisa cuando aparece una conexión que la cumple y marca sus filas en violeta |
-| Silenciar | Lo que la cumple no avisa ni cuenta como alerta (las filas maliciosas siguen en rojo) |
-| Solo filtro | Queda guardado en el menú *Filtros* |
-
-- Hay un aviso por cada regla, programa y destino, así que las conexiones repetidas no molestan.
-- Se vigilan todas las conexiones, aunque la vista o el filtro las oculten.
-- Las exclusiones por datos que tardan en llegar (`-org:microsoft`) esperan hasta 10 s a tenerlos. Si la
-  conexión se cierra antes, se decide con lo que haya.
-- Una IP maliciosa solo se silencia si la regla cubre a todos los programas y puertos que la usan.
-
-El registro de alertas dura lo que la sesión y se puede exportar a CSV; las reglas se guardan en los ajustes.
-
-## Cerrar y bloquear
-
-Con el clic derecho sobre una conexión, un host o un proceso. Hace falta **Windows y administrador**, y siempre
-se pide confirmación.
-
-- **Cerrar esta conexión**: la corta en el acto, aunque el programa puede volver a conectarse. Windows solo lo
-  permite en TCP sobre IPv4.
-- **Bloquear esta IP** o **este programa**: crea dos reglas en el cortafuegos de Windows, de entrada y de salida.
-  **Siguen activas aunque cierres o borres NetAnalyzer.**
-- La pestaña **Bloqueos** muestra los que ha creado NetAnalyzer y permite quitarlos. También están en *Windows
-  Defender Firewall con seguridad avanzada*, en el grupo `NetAnalyzer`. Las demás reglas no se tocan.
-- No se pueden bloquear `svchost.exe` y otros procesos esenciales de Windows, ni localhost.
-- El bloqueo por programa va por ruta: si una actualización lo cambia de carpeta, deja de aplicarse.
-- Si usas otro cortafuegos en lugar del de Windows, los bloqueos pueden no tener efecto.
-
-## Tráfico
-
-Las columnas **Bajada**, **Subida** y **Transferido** de *Conexiones*, *Hosts* y *Procesos*, y el total de la
-barra de estado, solo aparecen en **Windows y como administrador**. Al pulsar **Tráfico** sin serlo,
-NetAnalyzer ofrece reiniciarse con permisos. El resto funciona igual sin ellos.
-
-- Los datos los da el propio Windows (ETW), sin instalar controladores. Solo se ven cantidades, no el contenido.
-- Se cuenta desde que se empieza a medir, no desde que se abrió la conexión.
-- El tráfico UDP (QUIC, DNS...) se suma al programa y a su socket. Solo se suma al host si también hay o hubo
-  una conexión TCP con él, y no queda en el historial, porque esos sockets no tienen destino fijo.
-- Solo puede medir una ventana de NetAnalyzer a la vez.
-
-## Historial
-
-Está **desactivado por defecto**, porque guarda a qué se conecta tu equipo. Se activa en la pestaña
-**Historial** y sirve para saber qué pasó cuando no estabas mirando.
-
-- Se guarda un resumen por hora de cada programa y destino: IP, puerto, nombre, organización, país y número de
-  conexiones (y bytes, si se mide el tráfico). No se guarda contenido ni páginas visitadas, y localhost no se anota.
-- Es un archivo SQLite sin cifrar, `netanalyzer_historial.db`, en la carpeta de ajustes. No sale de tu equipo.
-- Se borra solo a los 30 días (o 7, 90 o 365). **Vaciar** lo borra en el momento.
-- Solo se anota mientras NetAnalyzer está abierto, aunque esté minimizado. Al desactivarlo, lo ya guardado se
-  puede seguir consultando hasta que caduque o lo vacíes.
-- **Avisar de países nuevos**: avisa la primera vez que un programa habla con un país. Empieza un día después de
-  ver el programa por primera vez y solo recuerda lo que siga en el historial. El país es el de registro de la
-  red, no siempre el del servidor.
-
-## Procesos: firma, servicios y proceso padre
-
-Se obtiene todo en tu equipo, sin administrador y sin usar la red.
-
-- **Editor (firma)**, solo en Windows: quién firma el ejecutable, incluidas las firmas por catálogo de los
-  archivos del sistema. "sin firmar" es habitual en software libre y no significa que sea malo. "firma no
-  válida" indica que el archivo se modificó o que Windows no confía en el certificado. No se consulta si el
-  certificado fue revocado, porque exigiría conectarse a Internet.
-- **Proceso padre**: quién lo lanzó. "(terminado)" significa que ese proceso ya no existe.
-- **Servicios**, solo en Windows: qué servicios contiene cada `svchost.exe` (`Dnscache`, `BITS`...).
-
-## Conexiones periódicas
-
-La columna **Regularidad** de *Hosts / IPs* indica de 0 a 100 cuánto se parecen entre sí los intervalos entre
-conexiones. A partir del 80 % se considera periódico y se muestra también el periodo (`60 s · 97 %`).
-
-Así se comporta el malware que consulta a su servidor de control, pero también la telemetría, los
-actualizadores y el correo. Por eso es un **indicio** y no cuenta como alerta; si quieres que avise, crea una
-regla como `periodico firma:"sin firmar"`.
-
-- Hacen falta al menos 7 conexiones nuevas a la misma IP, y se mira la IP, no el proceso.
-- El periodo mínimo detectable es de 5 s o 5 veces el intervalo de muestreo, lo que sea mayor.
-- No detecta a quien mantiene una sola conexión abierta ni a quien cambia de IP en cada contacto.
-
-## Reputación de IPs (sin API key)
-
-La casilla **Reputación** comprueba cada IP pública contra listas negras públicas. Las listas
-se descargan al arrancar y cada 6 horas (`netanalyzer_listas.txt` en la carpeta de ajustes) y se
-consultan en local: es instantáneo, no tiene límites y **ninguna de tus IPs sale del equipo**.
-
-| Lista | Contenido | Resultado |
+| Sistema | Estado | Necesita |
 |---|---|---|
-| [Feodo Tracker](https://feodotracker.abuse.ch/) (abuse.ch) | Servidores de control de botnets | malicioso |
-| [Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) | Redes secuestradas o de ciberdelincuentes | malicioso |
-| [IPsum](https://github.com/stamparm/ipsum) nivel 3 | IPs presentes en 3 o más listas negras | malicioso |
-| [Emerging Threats](https://rules.emergingthreats.net/) | Equipos comprometidos | sospechoso |
-| [CINS Army](https://cinsscore.com/), [blocklist.de](https://www.blocklist.de/) | Atacantes y escáneres | sospechoso |
-| [Tor](https://check.torproject.org/torbulkexitlist) | Nodos de salida de Tor | Tor |
+| Windows 10 u 11 (x64) | Probado | Nada más. Administrador solo para medir el tráfico, cerrar y bloquear |
+| Windows 10 (x86) | Probado en un Windows de 64 bits | Igual que x64 |
+| Windows 11 (ARM64) | El CI lo compila y pasa los tests; la interfaz no se ha probado | Igual que x64 |
+| Linux (x64 y ARM64) | El CI lo compila, pasa los tests y abre la ventana en Ubuntu 22.04; el uso diario no se ha probado | OpenGL 3.0 y `libcurl`. Root para ver los procesos de otros usuarios |
+| macOS | El CI lo compila y pasa los tests; no se publica ejecutable | Compilarlo |
 
-"sin reportes" significa que la IP no está en ninguna lista, lo que no garantiza que sea segura.
-Para juzgarla ayuda la columna **Organización**, que se obtiene por DNS del servicio gratuito de
-[Team Cymru](https://www.team-cymru.com/ip-asn-mapping) (igual que el DNS inverso, envía la IP
-consultada a su servidor DNS). El clic derecho permite abrir cualquier IP en AbuseIPDB o VirusTotal.
+**Para compilarlo**
 
-## VirusTotal
+- CMake 3.20 o posterior y un compilador de C++17.
+- En Windows, Visual Studio 2022 o posterior con *Desarrollo para el escritorio con C++*.
+- Conexión a Internet la primera vez: CMake descarga GLFW, Dear ImGui, ImPlot, SQLite y nlohmann/json, con versión y hash fijos.
 
-Se activa con el botón **VirusTotal** (arriba a la derecha). Hace falta una API key gratuita:
-crea una cuenta en [virustotal.com](https://www.virustotal.com/gui/join-us) y cópiala desde tu perfil.
+## 📦 Guía de instalación ⚙
 
-- **Procesos**: se calcula el SHA-256 de cada ejecutable con conexiones y se consulta su
-  informe. La columna muestra `motores que lo detectan / motores totales` (p. ej. `0/72`).
-  "desconocido" significa que VirusTotal nunca lo ha visto, lo que no implica que sea malo.
-- **IPs**: se consulta la reputación de cada IP pública. Además se obtiene la **organización**
-  propietaria (CLOUDFLARENET, GOOGLE, AMAZON...) y el país, útiles cuando la IP no tiene nombre.
-- **Colores**: rojo si 3 o más motores la marcan como maliciosa; naranja si 1 o 2 lo hacen o
-  alguno la marca como sospechosa; verde si ninguno. Escribe `malicioso` o `sospechoso` en el
-  filtro para ver solo esas filas.
-- **Privacidad**: está desactivado por defecto. Solo se envían las IPs **públicas** y los
-  **hashes**; nunca se sube ningún archivo. Las IPs privadas y locales no salen del equipo.
-- **Límites**: el plan gratuito permite 4 consultas por minuto y 500 al día, así que hay una
-  cola, y los resultados se guardan en caché (IPs 24 h, ejecutables 7 días). Si tienes un plan
-  de pago puedes subir los límites en la misma ventana.
-- La API key se guarda en tu archivo de ajustes (`%APPDATA%\NetAnalyzer.ini`,
-  `~/.config/netanalyzer.ini` o `~/Library/Preferences/netanalyzer.ini`), y la caché en
-  `netanalyzer_virustotal.tsv`, en la misma carpeta.
+Descarga el archivo de tu sistema de la [última versión](https://github.com/FranciscoFdez05/NetAnalyzer/releases/latest):
+
+| Sistema | Archivo que termina en |
+|---|---|
+| Windows, instalador | `win-x64-setup.exe` |
+| Windows, portable | `win-x64-portable.exe` |
+| Windows en ARM | `win-arm64-…` |
+| Windows de 32 bits | `win-x86-…` |
+| Linux | `linux-x64.tar.gz` o `linux-arm64.tar.gz` |
+
+### Windows: instalador
+
+Abre el archivo y sigue los pasos. No pide administrador, añade NetAnalyzer al menú Inicio y, si ya lo tenías instalado, lo actualiza conservando los ajustes. Se quita desde *Configuración > Aplicaciones*.
+
+### Windows: portable
+
+Es un único archivo: descárgalo y ábrelo. Los ajustes se guardan en tu perfil de usuario, igual que con el instalador.
+
+Los ejecutables no llevan firma digital, así que Windows SmartScreen puede mostrar una advertencia. Puedes comprobar la descarga con `SHA256SUMS`, que está en la misma página:
+
+```powershell
+Get-FileHash .\NetAnalyzer-1.1.0-win-x64-setup.exe
+```
+
+### Linux: ejecutable
+
+Necesita OpenGL 3.0 y `libcurl`.
+
+```sh
+tar -xzf netanalyzer-1.1.0-linux-x64.tar.gz
+./netanalyzer-1.1.0-linux-x64/NetAnalyzer
+```
+
+### Windows: compilar
+
+```bat
+git clone https://github.com/FranciscoFdez05/NetAnalyzer.git
+cd NetAnalyzer
+build.bat
+build\Release\NetAnalyzer.exe
+```
+
+### Linux: compilar
+
+1. Instala las dependencias.
+
+	Debian o Ubuntu:
+
+	```sh
+	sudo apt install build-essential cmake libgl-dev libx11-dev libxrandr-dev libxinerama-dev \
+	                 libxcursor-dev libxi-dev libwayland-dev libxkbcommon-dev wayland-protocols \
+	                 libcurl4-openssl-dev
+	```
+
+	Fedora (lista sin comprobar):
+
+	```sh
+	sudo dnf install gcc-c++ cmake mesa-libGL-devel libX11-devel libXrandr-devel libXinerama-devel \
+	                 libXcursor-devel libXi-devel wayland-devel libxkbcommon-devel wayland-protocols-devel \
+	                 libcurl-devel
+	```
+
+2. Compila y ejecuta.
+
+	```sh
+	git clone https://github.com/FranciscoFdez05/NetAnalyzer.git
+	cd NetAnalyzer
+	./build.sh
+	./build/Release/NetAnalyzer
+	```
+
+3. Sin root solo se identifican los procesos de tu usuario. Para verlos todos, elige una opción:
+
+	```sh
+	# Como root, conservando tu sesión gráfica
+	sudo -E ./build/Release/NetAnalyzer
+
+	# O sin ejecutar la interfaz como root
+	sudo setcap cap_sys_ptrace,cap_dac_read_search+ep ./build/Release/NetAnalyzer
+	./build/Release/NetAnalyzer
+	```
+
+### macOS: compilar
+
+No se publica ejecutable ni se ha probado la interfaz. Para compilarlo: `xcode-select --install`, `brew install cmake`, `./build.sh` y `sudo ./build/Release/NetAnalyzer`.
+
+## 📋 Guía de uso 🕹
+
+### Primeros pasos
+
+1. Abre NetAnalyzer. La pestaña **Conexiones** empieza a llenarse sola: en verde, las nuevas; en rojo, las que se cierran.
+2. Escribe en el filtro para quedarte con lo que te interesa, por ejemplo `proc:chrome puerto:443`.
+3. Haz clic derecho sobre una fila para copiar, filtrar, consultar la IP en ipinfo.io, AbuseIPDB o VirusTotal, crear una regla, cerrar la conexión, bloquear o terminar el proceso.
+4. En **Hosts / IPs**, selecciona un destino para ver cada cuánto se le llama y qué programas lo hacen.
+
+<p align="center">
+	<img src="assets/hosts.png" alt="Pestaña Hosts / IPs con un destino periódico y su histograma de intervalos" width="840" />
+</p>
+
+### Colores de las filas
+
+| Color | Significado |
+|---|---|
+| Verde | Conexión nueva (3 s) |
+| Rojo claro | Conexión cerrada (visible unos 4 s) |
+| Rojo intenso | IP o ejecutable malicioso |
+| Violeta | Cumple una de tus reglas de aviso |
+| Naranja | IP o ejecutable sospechoso |
+
+### Atajos
 
 | Atajo | Acción |
 |---|---|
 | `Ctrl+F` | Ir al filtro |
-| `Ctrl+P` | Pausar / reanudar |
+| `Ctrl+P` | Pausar o reanudar |
 | `F5` | Muestrear ahora |
 | `Ctrl+S` | Exportar la pestaña actual a CSV |
 | `Ctrl+1` … `Ctrl+7` | Cambiar de pestaña |
 | `Ctrl+C` | Copiar la conexión seleccionada |
 
-## De dónde salen los datos
+### Filtro
 
-En vez de ejecutar comandos y leer su texto, se usa directamente la API del sistema que
-hay detrás de cada uno. Es más rápido (unos 1–15 ms por muestreo) y más estable.
+Los términos separados por espacios se combinan y se aplican a todas las pestañas de datos.
 
-| SO | API usada | Equivale a |
+| Ejemplo | Muestra |
+|---|---|
+| `chrome 443` | Filas con ambos textos, en cualquier columna |
+| `-svchost` | Todo menos lo que contenga `svchost` |
+| `proc:chrome puerto:443` | Solo en ese campo (`pid:` y `puerto:` exigen el valor exacto) |
+| `-estado:TIME_WAIT org:google` | Exclusión por campo |
+| `ruta:"program files"` | Texto con espacios |
+| `ip:=1.2.3.4` | Valor exacto (sin `=` también encuentra `1.2.3.45`) |
+| `firma:"sin firmar" ruta:appdata` | Programas sin firma digital en AppData |
+| `periodico` | Conexiones a intervalos regulares |
+| `malicioso` o `sospechoso` | Lo que marcan las listas negras o VirusTotal |
+
+Campos: `proc`, `pid`, `ip`, `puerto`, `host`, `servicio`, `estado`, `org`, `pais`, `ruta`, `proto`, `firma` y `padre`. `proc` también busca en los servicios de `svchost.exe` (`proc:dnscache`).
+
+### Reglas y alertas
+
+Una regla es un filtro con nombre. Se crea en la pestaña **Reglas y alertas**, desde el botón **Filtros** o con el clic derecho sobre una conexión.
+
+| Acción | Efecto |
+|---|---|
+| Avisar | Avisa una vez por programa y destino, y marca sus filas en violeta |
+| Silenciar | Lo que la cumple no avisa ni cuenta como alerta |
+| Solo filtro | Queda guardada en el menú **Filtros** |
+
+Las reglas vigilan todas las conexiones, aunque el filtro o la vista las oculten.
+
+<p align="center">
+	<img src="assets/rules.png" alt="Pestaña Reglas y alertas con una regla activa y sus avisos" width="840" />
+</p>
+
+### Reputación y VirusTotal
+
+**Reputación** descarga siete listas negras públicas al arrancar y cada 6 horas, y compara las IPs en tu equipo. "sin reportes" no garantiza que una IP sea segura: mira también la **Organización**.
+
+Para activar **VirusTotal**:
+
+1. Crea una cuenta gratuita en [virustotal.com](https://www.virustotal.com/gui/join-us) y copia la API key de tu perfil.
+2. Pulsa **VirusTotal**, arriba a la derecha, marca la casilla de aceptación y pega la clave.
+
+Una IP o un ejecutable sale en rojo si lo detectan 3 o más motores, y en naranja si lo hacen 1 o 2, o alguno lo considera sospechoso. "desconocido" significa que VirusTotal nunca ha visto el archivo.
+
+### Tráfico, cierre y bloqueo
+
+Solo en Windows y como administrador. Al pulsar **Tráfico** o elegir una de estas acciones sin serlo, NetAnalyzer ofrece reiniciarse con permisos.
+
+- **Tráfico** añade las columnas *Bajada*, *Subida* y *Transferido*. Cuenta desde que empieza a medir, no desde que se abrió la conexión, y no ve el contenido.
+- **Cerrar esta conexión** la corta en el acto (solo TCP sobre IPv4). El programa puede volver a conectarse.
+- **Bloquear esta IP** o **este programa** crea dos reglas en el cortafuegos de Windows. **Siguen activas aunque cierres o borres NetAnalyzer**: se quitan en la pestaña **Bloqueos**.
+
+### Ajustes
+
+Se guardan solos en `%APPDATA%\NetAnalyzer.ini` (Windows) o `~/.config/netanalyzer.ini` (Linux).
+
+| Ajuste | Por defecto | Opciones |
 |---|---|---|
-| Windows | `GetExtendedTcpTable` / `GetExtendedUdpTable` (iphlpapi) | `Get-NetTCPConnection` |
-| Linux | `/proc/net/{tcp,tcp6,udp,udp6}` + `/proc/<pid>/fd` | `sudo netstat -tunap` |
-| macOS | `libproc` (`proc_pidfdinfo`) | `sudo lsof -i -P -n`, `netstat -anv` |
+| Muestreo | 1 s | 0,25, 0,5, 1, 2, 5 o 10 s |
+| TCP, UDP, Localhost | Activados | — |
+| Solo ESTABLISHED | Desactivado | — |
+| Escuchas / UDP sin destino | Desactivado | — |
+| Resolver nombres | Activado | — |
+| Reputación | Activada | — |
+| Tráfico | Activado, si es administrador | — |
+| VirusTotal | Desactivado | 4 consultas por minuto y 500 al día, ajustables |
+| Guardar historial | Desactivado | Conservar 7, 30 (por defecto), 90 o 365 días |
+| Avisar de países nuevos | Activado, si hay historial | — |
 
-## Descargar
+### Privacidad
 
-Los ejecutables de Windows, Linux y macOS se generan automáticamente con GitHub Actions y se
-publican en [Releases](https://github.com/FranciscoFdez05/NetAnalyzer/releases): descomprime y
-ejecuta `NetAnalyzer` (o `NetAnalyzer.exe`). En Linux necesitas además `libcurl` (viene instalado
-en casi todas las distribuciones). En macOS el ejecutable no está firmado por Apple: la primera vez
-ábrelo con clic derecho > Abrir, o quítale la marca de cuarentena con
-`xattr -d com.apple.quarantine NetAnalyzer`.
+- Las listas negras y la firma digital se comprueban en tu equipo.
+- **Resolver nombres** envía cada IP remota a tu servidor DNS, y **Reputación** consulta por DNS la organización de cada IP pública a [Team Cymru](https://www.team-cymru.com/ip-asn-mapping).
+- **VirusTotal** recibe las IPs públicas y el hash SHA-256 de los ejecutables, solo si lo activas.
+- El historial es un archivo SQLite sin cifrar que no sale de tu equipo. No guarda contenido ni páginas visitadas.
+- La API key se guarda sin cifrar en el archivo de ajustes.
 
-## Compilar
+### Limitaciones
 
-Hace falta **CMake ≥ 3.20** y un compilador C++17. La primera vez, CMake descarga GLFW,
-Dear ImGui, ImPlot y SQLite (con versión y hash SHA-256 fijos). El ejecutable queda en `build/Release`.
+- **Conexiones muy cortas**: las que nacen y mueren entre dos muestreos no se ven. Baja el muestreo si te importan.
+- **UDP**: casi todo (DNS, QUIC, mDNS) usa sockets sin destino fijo. Se ven con *Escuchas / UDP sin destino*, pero sin la IP remota.
+- **URLs**: con HTTPS van cifradas; solo se muestra la IP y, si se conoce, el nombre.
+- **Conexiones periódicas**: son un indicio, no una prueba. También lo hacen la telemetría, los actualizadores y el correo.
 
-### Windows
-Requiere Visual Studio 2022 o posterior con la carga de trabajo *Desarrollo para el escritorio con C++*.
-```bat
-build.bat
-build\Release\NetAnalyzer.exe
-```
-No hace falta ser administrador: Windows muestra todas las conexiones con su PID.
+### Problemas frecuentes
 
-### Linux
-```sh
-# Debian/Ubuntu
-sudo apt install build-essential cmake libgl-dev libx11-dev libxrandr-dev libxinerama-dev \
-                 libxcursor-dev libxi-dev libwayland-dev libxkbcommon-dev wayland-protocols \
-                 libcurl4-openssl-dev
-# Fedora
-sudo dnf install gcc-c++ cmake mesa-libGL-devel libX11-devel libXrandr-devel libXinerama-devel \
-                 libXcursor-devel libXi-devel wayland-devel libxkbcommon-devel wayland-protocols-devel \
-                 libcurl-devel
-
-./build.sh
-./build/Release/NetAnalyzer
-```
-Sin root solo se identifican los procesos de tu usuario. Para verlos todos hay dos opciones:
-```sh
-sudo -E ./build/Release/NetAnalyzer          # como root, conservando tu sesión gráfica
-# o, sin ejecutar la interfaz como root:
-sudo setcap cap_sys_ptrace,cap_dac_read_search+ep ./build/Release/NetAnalyzer
-./build/Release/NetAnalyzer
-```
-
-### macOS
-```sh
-xcode-select --install     # compilador
-brew install cmake
-./build.sh
-sudo ./build/Release/NetAnalyzer   # sin sudo solo se ven los procesos de tu usuario
-```
-
-### Tests
-
-Los tests se compilan junto con la aplicación (desactívalos con `-DNETANALYZER_TESTS=OFF`):
-```sh
-ctest --test-dir build -C Release --output-on-failure
-```
-
-### Opciones de línea de comandos
-
-| Opción | Efecto |
+| Problema | Causa y solución |
 |---|---|
-| `--tab=N` | Abre directamente la pestaña N (0 Conexiones, 1 Hosts, 2 Procesos, 3 Actividad, 4 Reglas y alertas, 5 Historial, 6 Bloqueos) |
+| Un host aparece sin nombre o con uno de infraestructura (`*.1e100.net`) | El navegador usa su propio DNS cifrado y solo queda el DNS inverso, que muchas IPs no tienen |
+| No aparecen *Bajada* y *Subida* | Falta abrirlo como administrador, o ya hay otra ventana de NetAnalyzer midiendo |
+| Un bloqueo no hace efecto | El cortafuegos de Windows está desactivado, usas otro, o el programa cambió de carpeta al actualizarse |
+| En Linux faltan nombres de procesos | Son de otros usuarios: usa `sudo -E` o `setcap` |
+| VirusTotal muestra "en cola" | El plan gratuito permite 4 consultas por minuto; se irán resolviendo |
 
-## Cómo se mide el "tiempo entre peticiones"
+### Documentación
 
-NetAnalyzer consulta la tabla de sockets del sistema cada cierto tiempo (por defecto 1 s,
-configurable de 0,25 a 10 s). Compara cada muestreo con el anterior: los sockets nuevos son
-**aperturas** y los que desaparecen, **cierres**. El intervalo de un host es el tiempo entre
-una apertura y la siguiente hacia esa misma IP.
+- [Documentación completa](DOCUMENTACION.md)
+- [Historial de cambios](CHANGELOG.md)
 
-- La resolución es la del muestreo. Las conexiones que nacen y mueren entre dos muestreos
-  no se ven, y las que se abren en el mismo muestreo cuentan como *simultáneas*.
-- Las conexiones que ya existían al arrancar se marcan con `>=` porque su duración real es desconocida.
+## 🤝 Contribuciones 🤝
 
-## Limitaciones
+1. Abre una [incidencia](https://github.com/FranciscoFdez05/NetAnalyzer/issues) para comentar errores o cambios grandes.
+2. Crea una rama, haz el cambio y añade tests si afecta a `src/core`.
+3. Compila sin avisos y pasa los tests:
 
-- **UDP**: casi todo el tráfico UDP (DNS, QUIC/HTTP3, mDNS) usa sockets *no conectados*, que
-  no tienen IP remota fija. Se ven activando "Escuchas / UDP sin destino", pero sin destino.
-  Ver cada datagrama requiere captura de paquetes (Npcap/libpcap).
-- **Nombres**: en Windows se consulta primero la caché DNS del sistema, que da el dominio
-  realmente pedido. Muchos navegadores (Chrome, Edge, Vivaldi, Firefox) usan su propio
-  resolvedor o DNS cifrado (DoH) y no la rellenan. En ese caso, y en Linux y macOS, se usa el
-  DNS inverso (PTR), que muchas IPs (Cloudflare, Google...) no tienen o que devuelve nombres
-  de infraestructura (`*.1e100.net`, `*.amazonaws.com`).
-- **URLs**: con HTTPS la ruta completa va cifrada y ninguna herramienta de este tipo puede verla.
-  Como mucho se puede obtener el dominio, capturando el SNI del TLS.
+	```sh
+	ctest --test-dir build -C Release --output-on-failure
+	```
 
-## Estructura
+4. Anota el cambio en *Sin publicar*, dentro de [CHANGELOG.md](CHANGELOG.md), y abre un pull request. El CI compila y prueba en Windows, Linux y macOS.
 
-```
-NetAnalyzer/
-├── CMakeLists.txt        Configuración principal (versión, opciones, subdirectorios)
-├── cmake/
-│   ├── Dependencies.cmake    GLFW, Dear ImGui, ImPlot, SQLite y nlohmann/json (versión y hash fijos)
-│   └── CompilerWarnings.cmake  Avisos comunes del compilador
-├── src/
-│   ├── app/              Interfaz gráfica (depende de ImGui)
-│   ├── core/             Lógica independiente de la interfaz (biblioteca netanalyzer_core)
-│   └── platform/         Lectura de sockets específica de cada SO
-├── tests/                Tests automáticos (ctest)
-├── resources/            Recursos del ejecutable (versión de Windows)
-└── build.bat / build.sh  Compilación en un paso
-```
+Para publicar una versión se cambia el número en `CMakeLists.txt` y se sube una etiqueta `vX.Y.Z`: GitHub Actions prepara la release en borrador si todas las compilaciones terminan bien. Los detalles están en la [documentación](DOCUMENTACION.md#publicar-una-versión).
 
-Los includes van relativos a `src/` (`#include "core/tracker.h"`), así queda claro de qué capa viene cada
-cabecera. `core` no depende de `app`, y los tests solo enlazan con `core`.
+## 📜 Licencia
 
-| Archivo | Contenido |
-|---|---|
-| `src/app/main.cpp` | Ventana, tema, fuentes y bucle de dibujo (redibuja solo cuando hay datos o interacción) |
-| `src/app/app.cpp/.h` | Interfaz: tablas, gráficas, filtros, menús, exportación CSV |
-| `src/core/traffic.cpp/.h`, `src/platform/traffic_{win,none}.cpp` | Bytes por conexión (ETW en Windows) |
-| `src/core/tracker.cpp/.h` | Convierte muestreos en eventos y estadísticas por host y proceso |
-| `src/core/filter.cpp/.h` | Filtro global: texto libre, campos y exclusiones |
-| `src/core/rules.cpp/.h` | Reglas del usuario (avisar, silenciar, filtro guardado) |
-| `src/core/beacon.cpp/.h` | Detección de conexiones periódicas |
-| `src/core/history.cpp/.h` | Historial en disco (SQLite) con su propio hilo |
-| `src/core/netcontrol.cpp/.h`, `src/platform/netcontrol_{win,none}.cpp` | Cerrar conexiones y bloquear en el cortafuegos |
-| `src/core/procinfo.cpp/.h` | Firma, servicios y proceso padre, en segundo plano |
-| `src/core/collector.cpp/.h` | Hilo de muestreo e interfaz común de los recolectores |
-| `src/platform/collector_{win,linux,macos}.cpp` | Lectura de sockets específica de cada SO |
-| `src/platform/procinfo_{win,linux,macos}.cpp` | Datos de procesos específicos de cada SO |
-| `src/core/resolver.cpp/.h` | IP → nombre en segundo plano (caché DNS de Windows + DNS inverso) |
-| `src/core/reputation.cpp/.h` | Listas negras públicas + organización/AS por DNS (Team Cymru) |
-| `src/core/virustotal.cpp/.h` | Cliente de VirusTotal: cola, límites, caché en disco |
-| `src/core/http.cpp/.h` | HTTPS mínimo (WinHTTP en Windows, libcurl en Linux/macOS) |
-| `src/core/sha256.cpp/.h` | SHA-256 de ejecutables (BCrypt en Windows, portable en el resto) |
-| `src/core/common.cpp/.h` | Tipos (`Conn`, `IpAddr`) y utilidades de formato |
-| `resources/netanalyzer.rc.in` | Versión que aparece en Propiedades del `.exe` |
-| `tests/tests.cpp` | Tests automáticos (`ctest`) |
+[MIT](LICENSE).
+
+NetAnalyzer incluye [Dear ImGui](https://github.com/ocornut/imgui), [ImPlot](https://github.com/epezent/implot) y [nlohmann/json](https://github.com/nlohmann/json) (MIT), [GLFW](https://www.glfw.org/) (zlib) y [SQLite](https://www.sqlite.org/) (dominio público). Sus licencias están en [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) y, dentro del programa, en **Licencias**, en la barra de estado. Las listas negras y los servicios externos pertenecen a sus autores y tienen sus propias condiciones. Las marcas citadas son de sus propietarios.
+
+---
+
+<p align="center">Developed with ❤ by <a href="https://github.com/FranciscoFdez05">Francisco</a></p>
