@@ -12,6 +12,7 @@ constexpr Alias kAliases[] = {
     {"state", Field::State},     {"org", Field::Org},         {"pais", Field::Country},  {"país", Field::Country},
     {"country", Field::Country}, {"ruta", Field::Path},       {"path", Field::Path},
     {"firma", Field::Signer},    {"editor", Field::Signer},   {"padre", Field::Parent},  {"parent", Field::Parent},
+    {"arbol", Field::Tree},      {"árbol", Field::Tree},      {"tree", Field::Tree},
 };
 
 }  // namespace
@@ -67,7 +68,7 @@ void Filter::parse(std::string_view text) {
 
 bool Filter::contains(const FilterRow& row, const Term& t) {
     if (t.field == Field::Any) return row.text_.find(t.value) != std::string::npos;
-    const bool exact = t.exact || t.field == Field::Pid || t.field == Field::Port;
+    const bool exact = t.exact || t.field == Field::Pid || t.field == Field::Tree || t.field == Field::Port;
     for (const FilterRow::Part& p : row.parts_) {
         if (p.field != t.field) continue;
         const std::string_view v = std::string_view(row.text_).substr(p.pos, p.len);

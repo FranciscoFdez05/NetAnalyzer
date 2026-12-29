@@ -10,7 +10,7 @@
 <h1 align="center">NetAnalyzer</h1>
 
 <p align="center">
-	<a href="https://github.com/FranciscoFdez05/NetAnalyzer/releases/latest"><img src="https://img.shields.io/badge/versi%C3%B3n-1.1.0-3DDC97" alt="Versión 1.1.0" /></a>
+	<a href="https://github.com/FranciscoFdez05/NetAnalyzer/releases/latest"><img src="https://img.shields.io/badge/versi%C3%B3n-1.2.0-3DDC97" alt="Versión 1.2.0" /></a>
 	<a href="https://github.com/FranciscoFdez05/NetAnalyzer/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/FranciscoFdez05/NetAnalyzer/build.yml?branch=main&label=CI&logo=github" alt="Estado del CI" /></a>
 	<a href="LICENSE"><img src="https://img.shields.io/badge/licencia-MIT-blue" alt="Licencia MIT" /></a>
 </p>
@@ -45,6 +45,9 @@ NetAnalyzer muestra en tiempo real qué programas de tu equipo usan la red, a qu
 - **Reglas y alertas**: avisa, silencia o guarda filtros propios.
 - **Historial** (opcional): guarda en tu equipo un resumen por hora de cada programa y destino.
 - **Tráfico** (Windows, como administrador): velocidad y total de cada conexión, programa y host.
+- **Contenido** (con Npcap o libpcap): qué envía y recibe cada programa. El HTTP se ve directamente; el HTTPS, con las claves TLS del programa, como en Wireshark.
+- **Mira** (Windows): arrástrala hasta una ventana para ver solo las conexiones de ese programa.
+- **Ficha del proceso**: línea de comandos, usuario, permisos, CPU, memoria, quién lo lanzó y sus conexiones.
 - **Cerrar y bloquear** (Windows, como administrador): corta una conexión o bloquea una IP o un programa en el cortafuegos.
 - Filtro por campos, exportación a CSV, aviso en la barra de tareas si aparece algo malicioso y ajustes que se recuerdan entre sesiones.
 
@@ -91,7 +94,7 @@ Es un único archivo: descárgalo y ábrelo. Los ajustes se guardan en tu perfil
 Los ejecutables no llevan firma digital, así que Windows SmartScreen puede mostrar una advertencia. Puedes comprobar la descarga con `SHA256SUMS`, que está en la misma página:
 
 ```powershell
-Get-FileHash .\NetAnalyzer-1.1.0-win-x64-setup.exe
+Get-FileHash .\NetAnalyzer-1.2.0-win-x64-setup.exe
 ```
 
 ### Linux: ejecutable
@@ -99,8 +102,8 @@ Get-FileHash .\NetAnalyzer-1.1.0-win-x64-setup.exe
 Necesita OpenGL 3.0 y `libcurl`.
 
 ```sh
-tar -xzf netanalyzer-1.1.0-linux-x64.tar.gz
-./netanalyzer-1.1.0-linux-x64/NetAnalyzer
+tar -xzf netanalyzer-1.2.0-linux-x64.tar.gz
+./netanalyzer-1.2.0-linux-x64/NetAnalyzer
 ```
 
 ### Windows: compilar
@@ -162,8 +165,9 @@ No se publica ejecutable ni se ha probado la interfaz. Para compilarlo: `xcode-s
 
 1. Abre NetAnalyzer. La pestaña **Conexiones** empieza a llenarse sola: en verde, las nuevas; en rojo, las que se cierran.
 2. Escribe en el filtro para quedarte con lo que te interesa, por ejemplo `proc:chrome puerto:443`.
-3. Haz clic derecho sobre una fila para copiar, filtrar, consultar la IP en ipinfo.io, AbuseIPDB o VirusTotal, crear una regla, cerrar la conexión, bloquear o terminar el proceso.
-4. En **Hosts / IPs**, selecciona un destino para ver cada cuánto se le llama y qué programas lo hacen.
+3. En Windows, arrastra la mira de la barra de herramientas hasta la ventana de un programa para ver solo sus conexiones y las de sus procesos hijos.
+4. Haz clic derecho sobre una fila para copiar, filtrar, consultar la IP en ipinfo.io, AbuseIPDB o VirusTotal, crear una regla, cerrar la conexión, bloquear o terminar el proceso.
+5. En **Hosts / IPs**, selecciona un destino para ver cada cuánto se le llama y qué programas lo hacen.
 
 <p align="center">
 	<img src="assets/hosts.png" alt="Pestaña Hosts / IPs con un destino periódico y su histograma de intervalos" width="840" />
@@ -187,7 +191,7 @@ No se publica ejecutable ni se ha probado la interfaz. Para compilarlo: `xcode-s
 | `Ctrl+P` | Pausar o reanudar |
 | `F5` | Muestrear ahora |
 | `Ctrl+S` | Exportar la pestaña actual a CSV |
-| `Ctrl+1` … `Ctrl+7` | Cambiar de pestaña |
+| `Ctrl+1` … `Ctrl+8` | Cambiar de pestaña |
 | `Ctrl+C` | Copiar la conexión seleccionada |
 
 ### Filtro
@@ -203,10 +207,11 @@ Los términos separados por espacios se combinan y se aplican a todas las pesta�
 | `ruta:"program files"` | Texto con espacios |
 | `ip:=1.2.3.4` | Valor exacto (sin `=` también encuentra `1.2.3.45`) |
 | `firma:"sin firmar" ruta:appdata` | Programas sin firma digital en AppData |
+| `arbol:1234` | El proceso con ese PID y todos los que ha lanzado |
 | `periodico` | Conexiones a intervalos regulares |
 | `malicioso` o `sospechoso` | Lo que marcan las listas negras o VirusTotal |
 
-Campos: `proc`, `pid`, `ip`, `puerto`, `host`, `servicio`, `estado`, `org`, `pais`, `ruta`, `proto`, `firma` y `padre`. `proc` también busca en los servicios de `svchost.exe` (`proc:dnscache`).
+Campos: `proc`, `pid`, `ip`, `puerto`, `host`, `servicio`, `estado`, `org`, `pais`, `ruta`, `proto`, `firma`, `padre` y `arbol`. `proc` también busca en los servicios de `svchost.exe` (`proc:dnscache`).
 
 ### Reglas y alertas
 
@@ -243,6 +248,22 @@ Solo en Windows y como administrador. Al pulsar **Tráfico** o elegir una de est
 - **Cerrar esta conexión** la corta en el acto (solo TCP sobre IPv4). El programa puede volver a conectarse.
 - **Bloquear esta IP** o **este programa** crea dos reglas en el cortafuegos de Windows. **Siguen activas aunque cierres o borres NetAnalyzer**: se quitan en la pestaña **Bloqueos**.
 
+### Contenido y HTTPS
+
+1. Instala [Npcap](https://npcap.com/) si no tienes ya Wireshark. En Linux hace falta `libpcap`.
+2. En la pestaña **Contenido**, pulsa **Capturar contenido**. Solo se ven bien las conexiones que se abran a partir de ese momento.
+3. Elige una conversación, o haz doble clic en una de *Conexiones*. El HTTP y lo demás sin cifrar ya se lee.
+4. Para el HTTPS, cierra el navegador, pulsa **Claves TLS...** y ábrelo desde ahí. También puedes indicar un archivo `SSLKEYLOGFILE` o pegar las claves.
+
+<p align="center">
+	<img src="assets/content.png" alt="Pestaña Contenido con una petición HTTPS descifrada" width="840" />
+</p>
+
+No se descifran HTTP/3 (QUIC) ni los programas que usan el TLS de Windows. Más detalles en la [documentación](DOCUMENTACION.md#contenido-y-claves-tls).
+
+> [!WARNING]
+> El contenido puede incluir contraseñas y cookies. Se guarda solo en memoria; ten cuidado con lo que copies, guardes o compartas.
+
 ### Ajustes
 
 Se guardan solos en `%APPDATA%\NetAnalyzer.ini` (Windows) o `~/.config/netanalyzer.ini` (Linux).
@@ -266,13 +287,14 @@ Se guardan solos en `%APPDATA%\NetAnalyzer.ini` (Windows) o `~/.config/netanalyz
 - **Resolver nombres** envía cada IP remota a tu servidor DNS, y **Reputación** consulta por DNS la organización de cada IP pública a [Team Cymru](https://www.team-cymru.com/ip-asn-mapping).
 - **VirusTotal** recibe las IPs públicas y el hash SHA-256 de los ejecutables, solo si lo activas.
 - El historial es un archivo SQLite sin cifrar que no sale de tu equipo. No guarda contenido ni páginas visitadas.
+- El **contenido** capturado y las claves TLS no salen de tu equipo. El contenido queda en memoria y solo se escribe si lo guardas; las claves de los programas abiertos desde NetAnalyzer se borran al cerrarlo.
 - La API key se guarda sin cifrar en el archivo de ajustes.
 
 ### Limitaciones
 
 - **Conexiones muy cortas**: las que nacen y mueren entre dos muestreos no se ven. Baja el muestreo si te importan.
 - **UDP**: casi todo (DNS, QUIC, mDNS) usa sockets sin destino fijo. Se ven con *Escuchas / UDP sin destino*, pero sin la IP remota.
-- **URLs**: con HTTPS van cifradas; solo se muestra la IP y, si se conoce, el nombre.
+- **URLs**: con HTTPS van cifradas; solo se muestra la IP y, si se conoce, el nombre, salvo que descifres el [contenido](#contenido-y-https).
 - **Conexiones periódicas**: son un indicio, no una prueba. También lo hacen la telemetría, los actualizadores y el correo.
 
 ### Problemas frecuentes

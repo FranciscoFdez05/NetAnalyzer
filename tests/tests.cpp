@@ -23,17 +23,25 @@
 
 #include "core/beacon.h"
 #include "core/collector.h"
+#include "core/capture.h"
 #include "core/common.h"
+#include "core/crypto.h"
 #include "core/filter.h"
+#include "core/flow.h"
 #include "core/history.h"
+#include "core/httpview.h"
+#include "core/inflate.h"
+#include "core/inspector.h"
 #include "core/netcontrol.h"
 #include "core/procinfo.h"
 #include "core/reputation.h"
 #include "core/rules.h"
 #include "core/sha256.h"
+#include "core/tls.h"
 #include "core/tracker.h"
 #include "core/traffic.h"
 #include "core/virustotal.h"
+#include "tls_fixtures.h"
 
 static int g_checks = 0, g_failures = 0;
 
@@ -349,6 +357,9 @@ static void testFilter() {
     r.add(Field::Signer, "sin firmar");
     r.add(Field::Parent, "explorer.exe");
     CHECK(m("firma:\"sin firmar\" padre:explorer") && !m("-firma:sin"));
+    r.add(Field::Tree, "4430");
+    r.add(Field::Tree, "120");
+    CHECK(m("arbol:120") && m("árbol:4430") && !m("arbol:12") && !m("pid:120"));
     Filter f;
     f.parse("-org:microsoft proc:x");
     CHECK(f.excludes(Field::Org) && !f.excludes(Field::Proc));
@@ -654,6 +665,8 @@ static void testProcInfo() {
     CHECK(d.ready && d.ppid == 10);
     CHECK_EQ(d.parentLabel(), std::string("padre"));
     CHECK_EQ(d.servicesLabel(), std::string("A, B +1"));
+    CHECK(d.ancestors == std::vector<int>{10});
+    CHECK(describeProcess(30, fake, svc).ancestors.empty());
     CHECK_EQ(describeProcess(30, fake, svc).parentLabel(), std::string("(terminado)"));  // PID reutilizado
     CHECK(describeProcess(99, fake, svc).ready);
 
@@ -851,6 +864,310 @@ static void testCollector() {
 #endif
 }
 
+// ------------------------------------------------------------------ contenido de las conexiones
+
+static void testCrypto() {
+    std::cout << "Cifrado\n";
+    CHECK_EQ(toHex(hashOf(HashAlg::Sha1, "abc")), std::string("a9993e364706816aba3e25717850c26c9cd0d89d"));
+    CHECK_EQ(toHex(hashOf(HashAlg::Sha256, "abc")), std::string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    CHECK_EQ(toHex(hashOf(HashAlg::Sha384, "abc")),
+             std::string("cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"));
+    for (size_t n : {55, 56, 63, 64, 65, 111, 112, 119, 128})  // alrededor del límite de bloque
+        CHECK_EQ(toHex(hashOf(HashAlg::Sha256, std::string(n, 'a'))), sha256Hex(std::string(n, 'a').data(), n));
+    CHECK_EQ(toHex(hmacOf(HashAlg::Sha256, "Jefe", "what do ya want for nothing?")),  // RFC 4231
+             std::string("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"));
+    // AES-GCM, caso 4 de la especificación.
+    const std::string key = fromHex("feffe9928665731c6d6a8f9467308308"), iv = fromHex("cafebabefacedbaddecaf888");
+    const std::string aad = fromHex("feedfacedeadbeeffeedfacedeadbeefabaddad2");
+    std::string sealed = fromHex("42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa05"
+                                 "1ba30b396a0aac973d58e0915bc94fbc3221a5db94fae95ae7121a47");
+    std::string out;
+    CHECK(aesGcmOpen(key, iv, aad, sealed, out));
+    CHECK_EQ(toHex(out), std::string("d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525"
+                                     "b16aedf5aa0de657ba637b39"));
+    sealed[3] = char(sealed[3] ^ 1);
+    CHECK(!aesGcmOpen(key, iv, aad, sealed, out));  // manipulado
+    CHECK(!aesGcmOpen(key, iv, aad, "corto", out));
+    CHECK_EQ(fromHex("0g"), std::string());
+    CHECK_EQ(fromHex("abc"), std::string());
+}
+
+static void testInflate() {
+    std::cout << "Descompresión\n";
+    std::string lines, out;
+    for (int i = 0; i < 40; ++i) lines += "linea repetida de prueba\n";
+    const std::string gz = fromHex("1f8b08000000000000ffcbc9cc4b4d54284a2d482dc94c495448495528282a4d4d4ae4ca1995180d92d1c490334cb201008a8abeefe8030000"), z = fromHex("789ccbc9cc4b4d54284a2d482dc94c495448495528282a4d4d4ae4ca1995180d92d1c490334cb2010081596978"), dyn = fromHex("1f8b08000000000000ff1d8eb111c0400cc2566135b031ec3f41ee5352086964b5cdaa4c58af8e24980db12df6766b061aeb10ac5d84dd640ea742835c593a33582eb0c15d0d06f3167b58a4972370e50e4630a5c7ad3567cd1863f75ad1b9ace5472f339c3e3bba602ef42c2dd9130fc1edbcecd366ab18e5c59cbdf98f8243b1a2e655fae0bb931fa7639499538495cf502d9a54c4dd8cfa01fe6d690a2c010000");
+    CHECK(inflateAny(gz, out, 1 << 20) && out == lines);
+    CHECK(inflateAny(z, out, 1 << 20) && out == lines);
+    CHECK(inflateAny(dyn, out, 1 << 20));
+    CHECK_EQ(out, std::string("cbebhhhgdbhaggahedbfaaa agdga dhh dfddheag bcebf g deeh gahdggcf fbh bc gfhahaegcc dad  dg ffhe ag c  dgahf d ghfgfa  fhadc cb eabbahaedebcfebcce ceehfhhbaegfgdebe dgadagcach g d hd agfgaecdaebbeecgeca adhc agdfbdgdhbge hafgeacdfcfgdebg f h dbabccc def efffbedhc bfagbgccfbgb dbefe bhebaeaabgbaddgcbh"));
+    CHECK(!inflateAny(gz, out, 100));  // límite de tamaño
+    CHECK(out.size() <= 100 + 258);
+    CHECK(!inflateAny(dyn.substr(0, dyn.size() / 2), out, 1 << 20));
+    CHECK(!out.empty());  // se conserva lo que se pudo leer
+    for (size_t n = 0; n < dyn.size(); ++n) {  // datos dañados: no debe fallar ni colgarse
+        std::string bad = dyn;
+        bad[n] = char(bad[n] ^ 0x55);
+        inflateAny(bad, out, 1 << 16);
+    }
+}
+
+// Trama Ethernet + IPv4 + TCP para alimentar el almacén como lo haría la captura.
+static std::string tcpFrame(bool fromClient, uint32_t seq, uint32_t ack, uint8_t flags, const std::string& data) {
+    std::string p(14 + 20 + 20, '\0');
+    auto put16 = [&p](size_t at, unsigned v) { p[at] = char(v >> 8); p[at + 1] = char(v); };
+    auto put32 = [&put16](size_t at, uint32_t v) { put16(at, v >> 16); put16(at + 2, v & 0xffff); };
+    put16(12, 0x0800);
+    p[14] = 0x45;
+    put16(16, unsigned(40 + data.size()));
+    p[23] = 6;
+    put32(fromClient ? 26 : 30, 0x0a000001);  // 10.0.0.1
+    put32(fromClient ? 30 : 26, 0x01020304);  // 1.2.3.4
+    put16(fromClient ? 34 : 36, 50000);
+    put16(fromClient ? 36 : 34, 443);
+    put32(38, seq);
+    put32(42, ack);
+    p[46] = 0x50;
+    p[47] = char(flags);
+    return p + data;
+}
+static void feed(FlowStore& store, const std::string& frame, double ts, int dev = 0) {
+    Packet pk;
+    const bool ok = parsePacket(1, reinterpret_cast<const uint8_t*>(frame.data()), frame.size(), pk);
+    CHECK(ok);
+    if (!ok) return;
+    pk.ts = ts;
+    pk.dev = dev;
+    store.add(pk);
+}
+
+static void testFlows() {
+    std::cout << "Reensamblado TCP\n";
+    const uint32_t c0 = 0xfffffff0u, s0 = 5000;  // el número de secuencia del cliente da la vuelta
+    auto open = [&](FlowStore& st) {
+        feed(st, tcpFrame(true, c0, 0, 2, ""), 1.0);
+        feed(st, tcpFrame(false, s0, c0 + 1, 18, ""), 1.05);
+    };
+    const std::string req = "GET /a HTTP/1.1\r\nHost: x.test\r\n\r\n";
+    {
+        FlowStore st;
+        open(st);
+        feed(st, tcpFrame(true, c0 + 1 + 20, s0 + 1, 24, req.substr(20)), 1.1);  // desordenado
+        feed(st, tcpFrame(true, c0 + 1, s0 + 1, 24, req.substr(0, 10)), 1.2);
+        feed(st, tcpFrame(true, c0 + 1, s0 + 1, 24, req.substr(0, 20)), 1.3);    // solapado
+        feed(st, tcpFrame(true, c0 + 1, s0 + 1, 24, req.substr(0, 20)), 1.4);    // repetido
+        feed(st, tcpFrame(true, c0 + 1, s0 + 1, 24, req), 1.4, 7);               // visto en otra interfaz
+        feed(st, tcpFrame(false, s0 + 1, c0 + 1, 24, "HTTP/1.1 204 No Content\r\n\r\n"), 1.5);
+        const auto l = st.list();
+        CHECK_EQ(l.size(), size_t(1));
+        const auto f = st.get(l[0].id);
+        CHECK_EQ(f->data[0], req);
+        CHECK_EQ(f->title, std::string("GET x.test/a"));
+        CHECK(!f->midstream);
+        CHECK(std::fabs(f->rtt - 0.05) < 1e-6);
+        CHECK_EQ(f->retransmitted, uint64_t(2));
+        CHECK(f->gapAt[0] == Flow::kNoGap);
+        KeyLog none;
+        const auto a = analyzeFlow(f, none);
+        CHECK_EQ(a->http.size(), size_t(1));
+        CHECK_EQ(a->http[0].status, 204);
+        CHECK(std::fabs(a->http[0].tsEnd - 1.5) < 1e-6);
+        Conn c;
+        c.laddr = IpAddr::fromV4("\x0a\0\0\x01");
+        c.raddr = IpAddr::fromV4("\x01\x02\x03\x04");
+        c.lport = 50000;
+        c.rport = 443;
+        CHECK_EQ(st.find(c), l[0].id);
+        open(st);  // mismo SYN repetido: la misma conversación
+        CHECK_EQ(st.list().size(), size_t(1));
+        feed(st, tcpFrame(true, 777, 0, 2, ""), 9);  // puerto reutilizado
+        CHECK_EQ(st.list().size(), size_t(2));
+        CHECK(st.find(c) != l[0].id);
+    }
+    {
+        FlowStore st;  // paquete perdido por la captura: el servidor lo confirma igualmente
+        open(st);
+        feed(st, tcpFrame(true, c0 + 1, s0 + 1, 24, "uno"), 1.1);
+        feed(st, tcpFrame(true, c0 + 1 + 6, s0 + 1, 24, "tres"), 1.2);
+        feed(st, tcpFrame(false, s0 + 1, c0 + 1 + 10, 16, ""), 1.3);
+        const auto f = st.get(st.list()[0].id);
+        CHECK_EQ(f->data[0], std::string("unotres"));
+        CHECK_EQ(f->gapAt[0], size_t(3));
+    }
+    {
+        FlowStore st;  // la captura empieza con la conexión abierta
+        feed(st, tcpFrame(false, 100, 200, 24, "datos"), 1);
+        const auto f = st.get(st.list()[0].id);
+        CHECK(f->midstream);
+        CHECK_EQ(f->port[1], uint16_t(443));
+        CHECK_EQ(f->data[1], std::string("datos"));
+        feed(st, tcpFrame(true, 199, 105, 16, "x"), 2);  // keep-alive: no es contenido
+        feed(st, tcpFrame(true, 200, 105, 24, "hola"), 2);
+        CHECK_EQ(st.get(f->id)->data[0], std::string("hola"));
+        st.flip(f->id);
+        feed(st, tcpFrame(true, 204, 105, 24, "!"), 2);
+        CHECK_EQ(st.get(f->id)->data[1], std::string("hola!"));
+        CHECK_EQ(st.get(f->id)->port[0], uint16_t(443));
+    }
+    const std::string good = tcpFrame(true, 1, 1, 24, "hola");
+    Packet pk;
+    for (size_t n = 0; n < 54; ++n) CHECK(!parsePacket(1, reinterpret_cast<const uint8_t*>(good.data()), n, pk));
+    CHECK_EQ(dnsQuestion(fromHex("1234010000010000000000000765786d706c6f04746573740000010001")), std::string());  // longitud falsa
+    CHECK_EQ(dnsQuestion(fromHex("12340100000100000000000007656a656d706c6f04746573740000010001")), std::string("ejemplo.test A"));
+}
+
+static void testTls() {
+    std::cout << "TLS\n";
+    for (const TlsFixture& fx : kTlsFixtures) {
+        FlowStore st;
+        uint32_t seq[2] = {1000, 2000};
+        feed(st, tcpFrame(true, 999, 0, 2, ""), 1);
+        feed(st, tcpFrame(false, 1999, 1000, 18, ""), 1);
+        double ts = 2;
+        for (const char* turn : fx.turns) {
+            if (!turn) break;
+            const int d = turn[0] == 'c' ? 0 : 1;
+            const std::string bytes = fromHex(turn + 1);
+            CHECK(!bytes.empty());
+            for (size_t i = 0; i < bytes.size(); i += 700) {  // partido en paquetes
+                const std::string part = bytes.substr(i, 700);
+                feed(st, tcpFrame(d == 0, seq[d], seq[1 - d], 24, part), ts);
+                seq[d] += uint32_t(part.size());
+            }
+            ts += 2;
+        }
+        const auto f = st.get(st.list()[0].id);
+        CHECK_EQ(f->kind, std::string("TLS"));
+        CHECK_EQ(f->title, std::string("ejemplo.test"));
+        std::string text = fx.keys;
+        std::replace(text.begin(), text.end(), ';', '\n');
+
+        KeyLog keys;
+        TlsInfo t = decryptTls(*f, keys);
+        CHECK(t.present && !t.decrypted && !t.problem.empty());
+        CHECK(!keys.has(f->random));
+        CHECK(keys.addText(text) >= 1);
+        CHECK(keys.has(f->random));
+        const auto a = analyzeFlow(f, keys);
+        const bool ok = a->tls.decrypted && a->http.size() == 1;
+        if (!ok) std::cout << "  " << fx.name << ": " << a->tls.cipher << " " << a->tls.problem << "\n";
+        CHECK(ok);
+        if (!ok) continue;
+        CHECK_EQ(a->tls.problem, std::string());
+        CHECK_EQ(a->http[0].url, std::string("ejemplo.test/hola?x=1"));
+        CHECK_EQ(a->http[0].status, 200);
+        CHECK_EQ(a->http[0].resp.body, std::string("en claro: si\n"));
+        CHECK(a->http[0].tsEnd > a->http[0].ts);
+
+        // Con una clave que no es la suya no se enseña basura.
+        for (size_t i = text.size() - 1; i-- > 0;)
+            if (text[i + 1] == '\n') text[i] = text[i] == '0' ? '1' : '0';
+        KeyLog wrong;
+        wrong.addText(text);
+        t = decryptTls(*f, wrong);
+        CHECK(t.plain[0].empty() && t.plain[1].empty());
+        CHECK(!t.problem.empty());
+
+        // Datos dañados en cualquier punto: no debe fallar.
+        Flow bad = *f;
+        for (size_t i = 0; i < bad.data[1].size(); i += 13) {
+            const char old = bad.data[1][i];
+            bad.data[1][i] = char(old ^ 0x81);
+            decryptTls(bad, keys);
+            bad.data[1][i] = old;
+        }
+    }
+    KeyLog k;
+    CHECK_EQ(k.addText("# comentario\nCLIENT_RANDOM corto abcd\nbasura\n\n"), size_t(0));
+    // Archivo que otro programa va escribiendo: una línea a medias no se pierde.
+    const auto path = std::filesystem::temp_directory_path() / "netanalyzer_test_claves.log";
+    const std::string line = "CLIENT_RANDOM " + std::string(64, 'a') + " " + std::string(96, 'b');
+    { std::ofstream(path, std::ios::binary) << line.substr(0, 50); }
+    k.setFile(path.u8string());
+    CHECK(!k.poll());
+    { std::ofstream(path, std::ios::binary | std::ios::app) << line.substr(50) << "\n"; }
+    CHECK(k.poll());
+    CHECK_EQ(k.sessions(), size_t(1));
+    CHECK(!k.poll());
+    std::filesystem::remove(path);
+    k.poll();
+    CHECK(!k.error().empty());
+}
+
+static std::string h2Frame(int type, int flags, uint32_t stream, const std::string& body) {
+    std::string f = {char(body.size() >> 16), char(body.size() >> 8), char(body.size()), char(type), char(flags), 0, 0, 0, char(stream)};
+    return f + body;
+}
+
+static void testHttp() {
+    std::cout << "HTTP\n";
+    {
+        const std::string data[2] = {
+            "POST /a HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nabcHEAD /b HTTP/1.1\r\nHost: h\r\n\r\nGET /c HTTP/1.1\r\nHost: h\r\n\r\n",
+            "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nhola\r\n6;x=1\r\n mundo\r\n0\r\n\r\n"
+            "HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\nHTTP/1.1 404 Not Found\r\nContent-Length: 10\r\n\r\ncorta"};
+        const auto x = parseHttp(data, {{1, 0, 0, data[0].size()}, {2, 1, 0, data[1].size()}});
+        CHECK_EQ(x.size(), size_t(3));
+        CHECK_EQ(x[0].req.body, std::string("abc"));
+        CHECK_EQ(x[0].resp.body, std::string("hola mundo"));
+        CHECK(x[0].resp.complete);
+        CHECK_EQ(x[1].method, std::string("HEAD"));
+        CHECK(x[1].resp.body.empty());
+        CHECK_EQ(x[2].status, 404);
+        CHECK_EQ(x[2].resp.body, std::string("corta"));
+        CHECK(!x[2].resp.complete);
+    }
+    {
+        // HPACK: ejemplos C.4 (con Huffman y tabla dinámica) del RFC 7541.
+        Hpack h;
+        HttpHeaders out;
+        CHECK(h.decode(fromHex("828684418cf1e3c2e5f23a6ba0ab90f4ff"), out));
+        CHECK_EQ(out.size(), size_t(4));
+        CHECK_EQ(out[3].first + "=" + out[3].second, std::string(":authority=www.example.com"));
+        out.clear();
+        CHECK(h.decode(fromHex("828684be5886a8eb10649cbf"), out));
+        CHECK_EQ(out[3].second, std::string("www.example.com"));
+        CHECK_EQ(out[4].first + "=" + out[4].second, std::string("cache-control=no-cache"));
+        out.clear();
+        CHECK(h.decode(fromHex("828785bf408825a849e95ba97d7f8925a849e95bb8e8b4bf"), out));
+        CHECK_EQ(out[4].first + "=" + out[4].second, std::string("custom-key=custom-value"));
+        CHECK(!h.decode(fromHex("ff80808080808001"), out));  // índice desmesurado
+        CHECK(!h.decode(fromHex("418cf1e3"), out));          // cortado
+    }
+    {
+        const std::string head = fromHex("828684418cf1e3c2e5f23a6ba0ab90f4ff");
+        const std::string data[2] = {
+            "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + h2Frame(4, 0, 0, "") + h2Frame(1, 1, 1, head.substr(0, 5)) + h2Frame(9, 4, 1, head.substr(5)),
+            h2Frame(4, 0, 0, "") + h2Frame(1, 4, 1, "\x88") + h2Frame(0, 8, 1, std::string("\x02hola\0\0", 7)) + h2Frame(0, 1, 1, "!")};
+        const auto x = parseHttp(data, {{1, 0, 0, data[0].size()}, {2, 1, 0, data[1].size()}});
+        CHECK_EQ(x.size(), size_t(1));
+        CHECK_EQ(x[0].url, std::string("www.example.com/"));
+        CHECK_EQ(x[0].status, 200);
+        CHECK_EQ(x[0].resp.body, std::string("hola!"));
+        CHECK(x[0].req.complete && x[0].resp.complete);
+    }
+}
+
+static void testProcCard(int myPid) {
+    std::cout << "Ficha de proceso\n";
+    const std::unordered_map<int, ProcEntry> procs = {{10, {5, "hijo", 30}}, {5, {2, "padre", 20}}, {2, {1, "abuelo", 10}}, {1, {0, "nuevo", 99}}};
+    const auto up = processAncestors(10, procs);
+    CHECK_EQ(up.size(), size_t(2));  // el PID 1 es más nuevo que su supuesto hijo
+    CHECK_EQ(up[1].second, std::string("abuelo"));
+    const ProcExtra x = processCard(myPid, processPath(myPid));
+    CHECK(x.running);
+    CHECK(x.commandLine.find("netanalyzer_tests") != std::string::npos);
+    CHECK(!x.user.empty());
+    CHECK(x.memory > 0);
+    CHECK(x.threads > 0);
+    CHECK(x.cpuSeconds >= 0);
+    CHECK(x.fileSize > 0);
+    CHECK(std::fabs(nowSeconds() - x.started) < 3600);
+    CHECK(x.fileModified > 1.5e9 && x.fileModified < nowSeconds() + 60);
+    CHECK(!x.ancestors.empty());
+    CHECK(!processCard(0x7ffffff0, "").running);
+}
+
 int main() {
 #ifdef _WIN32
     WSADATA wsa;
@@ -870,6 +1187,16 @@ int main() {
     testFileAndQueue();
     testVerdicts();
     ReputationTest::run();
+    testCrypto();
+    testInflate();
+    testFlows();
+    testTls();
+    testHttp();
+#ifdef _WIN32
+    testProcCard(int(GetCurrentProcessId()));
+#else
+    testProcCard(int(getpid()));
+#endif
     testCollector();
     std::cout << "\n" << (g_checks - g_failures) << "/" << g_checks << " comprobaciones correctas\n";
     return g_failures == 0 ? 0 : 1;

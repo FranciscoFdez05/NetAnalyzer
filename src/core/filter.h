@@ -2,7 +2,8 @@
 //   chrome 443          texto libre en cualquier columna
 //   -texto              excluye
 //   "con espacios"      término literal
-//   puerto:443 proc:chrome -estado:TIME_WAIT     solo en ese campo (pid y puerto, valor exacto)
+//   puerto:443 proc:chrome -estado:TIME_WAIT     solo en ese campo (pid, arbol y puerto, valor exacto)
+//   arbol:1234         el proceso con ese PID y todos los que cuelgan de él
 //   ip:=1.2.3.4         valor exacto en cualquier campo
 #pragma once
 
@@ -11,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-enum class Field : uint8_t { Any, Proto, Proc, Pid, Ip, Port, Host, Service, State, Org, Country, Path, Signer, Parent };
+enum class Field : uint8_t { Any, Proto, Proc, Pid, Ip, Port, Host, Service, State, Org, Country, Path, Signer, Parent, Tree };
 
 // Texto de una fila, ya en minúsculas. Se reutiliza entre filas para no reservar memoria en cada una.
 class FilterRow {

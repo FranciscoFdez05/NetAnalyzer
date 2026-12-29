@@ -10,7 +10,7 @@
 <h1 align="center">NetAnalyzer</h1>
 
 <p align="center">
-	<a href="https://github.com/FranciscoFdez05/NetAnalyzer/releases/latest"><img src="https://img.shields.io/badge/version-1.1.0-3DDC97" alt="Version 1.1.0" /></a>
+	<a href="https://github.com/FranciscoFdez05/NetAnalyzer/releases/latest"><img src="https://img.shields.io/badge/version-1.2.0-3DDC97" alt="Version 1.2.0" /></a>
 	<a href="https://github.com/FranciscoFdez05/NetAnalyzer/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/FranciscoFdez05/NetAnalyzer/build.yml?branch=main&label=CI&logo=github" alt="CI status" /></a>
 	<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></a>
 </p>
@@ -45,6 +45,9 @@ NetAnalyzer shows in real time which programs on your computer use the network, 
 - **Rules and alerts** (*Reglas y alertas*): alert on, mute or save your own filters.
 - **History** (*Historial*, optional): keeps an hourly summary of each program and destination on your computer.
 - **Traffic** (*Tráfico*; Windows, as administrator): speed and total for each connection, program and host.
+- **Content** (*Contenido*; with Npcap or libpcap): what each program sends and receives. HTTP is shown directly; HTTPS, with the program's TLS keys, as in Wireshark.
+- **Crosshair** (Windows): drag it onto a window to see only that program's connections.
+- **Process card** (*Ficha del proceso*): command line, user, rights, CPU, memory, who launched it and its connections.
 - **Close and block** (Windows, as administrator): drops a connection, or blocks an IP or a program in the firewall.
 - Per-field filtering, CSV export, a taskbar alert when something malicious shows up, and settings remembered between sessions.
 
@@ -91,7 +94,7 @@ It is a single file: download it and open it. Settings are stored in your user p
 The executables are not digitally signed, so Windows SmartScreen may show a warning. You can check the download against `SHA256SUMS`, on the same page:
 
 ```powershell
-Get-FileHash .\NetAnalyzer-1.1.0-win-x64-setup.exe
+Get-FileHash .\NetAnalyzer-1.2.0-win-x64-setup.exe
 ```
 
 ### Linux: executable
@@ -99,8 +102,8 @@ Get-FileHash .\NetAnalyzer-1.1.0-win-x64-setup.exe
 It needs OpenGL 3.0 and `libcurl`.
 
 ```sh
-tar -xzf netanalyzer-1.1.0-linux-x64.tar.gz
-./netanalyzer-1.1.0-linux-x64/NetAnalyzer
+tar -xzf netanalyzer-1.2.0-linux-x64.tar.gz
+./netanalyzer-1.2.0-linux-x64/NetAnalyzer
 ```
 
 ### Windows: build
@@ -162,8 +165,9 @@ No executable is published and the interface has not been tried. To build it: `x
 
 1. Open NetAnalyzer. The **Conexiones** (connections) tab starts filling up on its own: new connections in green, closing ones in red.
 2. Type in the filter to narrow things down, for example `proc:chrome puerto:443`.
-3. Right-click a row to copy, filter, look up the IP on ipinfo.io, AbuseIPDB or VirusTotal, create a rule, close the connection, block, or end the process.
-4. In **Hosts / IPs**, select a destination to see how often it is contacted and by which programs.
+3. On Windows, drag the crosshair in the toolbar onto a program's window to see only its connections and those of its child processes.
+4. Right-click a row to copy, filter, look up the IP on ipinfo.io, AbuseIPDB or VirusTotal, create a rule, close the connection, block, or end the process.
+5. In **Hosts / IPs**, select a destination to see how often it is contacted and by which programs.
 
 <p align="center">
 	<img src="assets/hosts.png" alt="Hosts / IPs tab with a periodic destination and its interval histogram" width="840" />
@@ -187,7 +191,7 @@ No executable is published and the interface has not been tried. To build it: `x
 | `Ctrl+P` | Pause or resume |
 | `F5` | Sample now |
 | `Ctrl+S` | Export the current tab to CSV |
-| `Ctrl+1` … `Ctrl+7` | Switch tabs |
+| `Ctrl+1` … `Ctrl+8` | Switch tabs |
 | `Ctrl+C` | Copy the selected connection |
 
 ### Filter
@@ -203,10 +207,11 @@ Terms separated by spaces are combined and apply to every data tab.
 | `ruta:"program files"` | Text with spaces |
 | `ip:=1.2.3.4` | Exact value (without `=` it also finds `1.2.3.45`) |
 | `firma:"sin firmar" ruta:appdata` | Programs in AppData with no digital signature |
+| `arbol:1234` | The process with that PID and everything it launched |
 | `periodico` | Connections at regular intervals |
 | `malicioso` or `sospechoso` | Whatever the blocklists or VirusTotal flag as malicious or suspicious |
 
-Fields: `proc`, `pid`, `ip`, `puerto` (port), `host`, `servicio` (service), `estado` (state), `org`, `pais` (country), `ruta` (path), `proto`, `firma` (signature) and `padre` (parent). `proc` also searches the services inside `svchost.exe` (`proc:dnscache`).
+Fields: `proc`, `pid`, `ip`, `puerto` (port), `host`, `servicio` (service), `estado` (state), `org`, `pais` (country), `ruta` (path), `proto`, `firma` (signature), `padre` (parent) and `arbol` (process tree). `proc` also searches the services inside `svchost.exe` (`proc:dnscache`).
 
 ### Rules and alerts
 
@@ -243,6 +248,22 @@ Windows only, as administrator. If you click **Tráfico** or choose one of these
 - **Cerrar esta conexión** (close this connection) drops it immediately (TCP over IPv4 only). The program can connect again.
 - **Bloquear esta IP** (block this IP) or **este programa** (this program) creates two rules in Windows Firewall. **They stay active even if you close or delete NetAnalyzer**: remove them in the **Bloqueos** (blocks) tab.
 
+### Content and HTTPS
+
+1. Install [Npcap](https://npcap.com/) if you do not already have Wireshark. Linux needs `libpcap`.
+2. On the **Contenido** tab, click **Capturar contenido** (capture content). Only connections opened from then on can be read properly.
+3. Pick a conversation, or double-click one in *Conexiones*. HTTP and other unencrypted traffic is readable right away.
+4. For HTTPS, close the browser, click **Claves TLS...** (TLS keys) and open it from there. You can also give an `SSLKEYLOGFILE` file or paste the keys.
+
+<p align="center">
+	<img src="assets/content.png" alt="Contenido tab with a decrypted HTTPS request" width="840" />
+</p>
+
+HTTP/3 (QUIC) and programs that use the Windows TLS are not decrypted. More details in the [documentation](DOCUMENTATION.en.md#content-and-tls-keys).
+
+> [!WARNING]
+> The content may include passwords and cookies. It is kept in memory only; be careful with what you copy, save or share.
+
 ### Settings
 
 They are saved automatically to `%APPDATA%\NetAnalyzer.ini` (Windows) or `~/.config/netanalyzer.ini` (Linux).
@@ -266,13 +287,14 @@ They are saved automatically to `%APPDATA%\NetAnalyzer.ini` (Windows) or `~/.con
 - **Resolver nombres** sends each remote IP to your DNS server, and **Reputación** asks [Team Cymru](https://www.team-cymru.com/ip-asn-mapping) over DNS for the organization behind each public IP.
 - **VirusTotal** receives public IPs and the SHA-256 hash of executables, only if you turn it on.
 - The history is an unencrypted SQLite file that never leaves your computer. It stores no content or visited pages.
+- Captured **content** and TLS keys never leave your computer. Content stays in memory and is only written if you save it; the keys of programs opened from NetAnalyzer are deleted when it closes.
 - The API key is stored unencrypted in the settings file.
 
 ### Limitations
 
 - **Very short connections**: those that open and close between two samples are not seen. Lower the sampling interval if they matter to you.
 - **UDP**: most of it (DNS, QUIC, mDNS) uses sockets with no fixed destination. *Escuchas / UDP sin destino* shows them, but without the remote IP.
-- **URLs**: they are encrypted under HTTPS; only the IP and, if known, the name are shown.
+- **URLs**: they are encrypted under HTTPS; only the IP and, if known, the name are shown, unless you decrypt the [content](#content-and-https).
 - **Periodic connections**: they are a clue, not proof. Telemetry, updaters and email do it too.
 
 ### Common problems

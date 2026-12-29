@@ -1,17 +1,24 @@
 # ---- núcleo (todo menos la interfaz): lo usan la aplicación y los tests
 add_library(netanalyzer_core STATIC
   core/beacon.cpp
+  core/capture.cpp
   core/collector.cpp
   core/common.cpp
+  core/crypto.cpp
   core/filter.cpp
+  core/flow.cpp
   core/history.cpp
   core/http.cpp
+  core/httpview.cpp
+  core/inflate.cpp
+  core/inspector.cpp
   core/netcontrol.cpp
   core/procinfo.cpp
   core/reputation.cpp
   core/resolver.cpp
   core/rules.cpp
   core/sha256.cpp
+  core/tls.cpp
   core/tracker.cpp
   core/traffic.cpp
   core/virustotal.cpp)
@@ -34,17 +41,18 @@ target_compile_definitions(netanalyzer_core PUBLIC NETANALYZER_VERSION="${PROJEC
 target_link_libraries(netanalyzer_core PUBLIC Threads::Threads PRIVATE nlohmann_json sqlite3)
 if(WIN32)
   target_link_libraries(netanalyzer_core PUBLIC iphlpapi ws2_32 dnsapi shell32 winhttp bcrypt
-                                                advapi32 crypt32 wintrust ole32 oleaut32)
+                                                advapi32 crypt32 wintrust ole32 oleaut32
+                                                userenv version)
   target_compile_definitions(netanalyzer_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00
                                                      _CRT_SECURE_NO_WARNINGS)
 else()
   find_package(CURL REQUIRED)  # HTTPS para VirusTotal y listas (Linux: libcurl4-openssl-dev / libcurl-devel)
-  target_link_libraries(netanalyzer_core PUBLIC CURL::libcurl resolv)  # resolv: consultas DNS TXT (Team Cymru)
+  target_link_libraries(netanalyzer_core PUBLIC CURL::libcurl resolv ${CMAKE_DL_LIBS})  # resolv: consultas DNS TXT (Team Cymru)
 endif()
 netanalyzer_set_warnings(netanalyzer_core)
 
 # ---- aplicación
-add_executable(NetAnalyzer WIN32 app/main.cpp app/app.cpp)
+add_executable(NetAnalyzer WIN32 app/main.cpp app/app.cpp app/content.cpp app/picker.cpp app/ui.cpp)
 if(WIN32)
   configure_file(${PROJECT_SOURCE_DIR}/resources/netanalyzer.rc.in ${CMAKE_CURRENT_BINARY_DIR}/netanalyzer.rc @ONLY)
   target_sources(NetAnalyzer PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/netanalyzer.rc)

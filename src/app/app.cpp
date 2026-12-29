@@ -1,4 +1,5 @@
 #include "app/app.h"
+#include "app/ui.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -17,16 +18,6 @@
 
 namespace {
 
-const ImVec4 kTcp(0.35f, 0.62f, 1.00f, 1.0f);
-const ImVec4 kUdp(0.95f, 0.66f, 0.30f, 1.0f);
-const ImVec4 kGreen(0.27f, 0.75f, 0.50f, 1.0f);
-const ImVec4 kRed(0.94f, 0.38f, 0.38f, 1.0f);
-const ImVec4 kMuted(0.50f, 0.54f, 0.61f, 1.0f);
-const ImVec4 kText(0.89f, 0.90f, 0.92f, 1.0f);
-const ImVec4 kHeaderText(0.66f, 0.69f, 0.75f, 1.0f);
-const ImVec4 kLink(0.60f, 0.74f, 0.96f, 1.0f);
-const ImVec4 kAccent(0.30f, 0.55f, 1.00f, 1.0f);
-const ImVec4 kViolet(0.62f, 0.52f, 0.98f, 1.0f);
 const ImU32 kRowNew = IM_COL32(63, 185, 120, 26);
 const ImU32 kRowClosed = IM_COL32(240, 95, 95, 26);
 
@@ -41,95 +32,6 @@ const ImU32 kRowClosed = IM_COL32(240, 95, 95, 26);
 
 const double kSpans[] = {60, 300, 900, 3600};
 const char* kSpanNames[] = {"1 min", "5 min", "15 min", "1 hora"};
-
-// Estado de dibujo compartido por los helpers (lo fija App::frame() en cada frame).
-float gScale = 1.0f;
-ImFont* gBold = nullptr;
-ImFont* gSmall = nullptr;
-bool gIcons = false;
-
-const ImVec4& protoColor(Proto p) { return p == Proto::TCP ? kTcp : kUdp; }
-
-ImVec4 withAlpha(const ImVec4& c, float a) { return ImVec4(c.x, c.y, c.z, a); }
-float fontPx(const ImFont* f) { return f->FontSize * ImGui::GetIO().FontGlobalScale; }
-
-std::string withIcon(const char* glyph, const char* text) {
-    return gIcons ? std::string(glyph) + "  " + text : std::string(text);
-}
-
-// Interruptor en forma de "chip": punto de color + texto, resaltado cuando está activo.
-bool chip(const char* label, bool* v, const ImVec4& dot) {
-    const ImGuiStyle& st = ImGui::GetStyle();
-    const char* end = ImGui::FindRenderedTextEnd(label);
-    const ImVec2 ts = ImGui::CalcTextSize(label, end);
-    const float h = ImGui::GetFrameHeight();
-    const float dotW = 14 * gScale;
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    const ImVec2 size(ts.x + dotW + st.FramePadding.x * 2, h);
-    const bool pressed = ImGui::InvisibleButton(label, size);
-    if (pressed) *v = !*v;
-    const bool hov = ImGui::IsItemHovered();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 q(p.x + size.x, p.y + size.y);
-    const ImU32 bg = *v ? ImGui::GetColorU32(withAlpha(kAccent, hov ? 0.20f : 0.13f))
-                        : ImGui::GetColorU32(ImVec4(1, 1, 1, hov ? 0.05f : 0.0f));
-    const ImU32 border = *v ? ImGui::GetColorU32(withAlpha(kAccent, 0.45f)) : ImGui::GetColorU32(ImGuiCol_Border);
-    dl->AddRectFilled(p, q, bg, h * 0.5f);
-    dl->AddRect(p, q, border, h * 0.5f);
-    const float cx = p.x + st.FramePadding.x + 3.5f * gScale;
-    dl->AddCircleFilled(ImVec2(cx, p.y + h * 0.5f), 3.5f * gScale,
-                        ImGui::GetColorU32(*v ? dot : withAlpha(kMuted, 0.5f)));
-    dl->AddText(ImVec2(p.x + st.FramePadding.x + dotW, p.y + (h - ts.y) * 0.5f),
-                ImGui::GetColorU32(*v ? ImGuiCol_Text : ImGuiCol_TextDisabled), label, end);
-    return pressed;
-}
-
-// Separador vertical fino entre grupos de controles de una misma fila.
-void vSeparator() {
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    const float h = ImGui::GetFrameHeight();
-    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + 6 * gScale, p.y + 5 * gScale),
-                                        ImVec2(p.x + 6 * gScale, p.y + h - 5 * gScale),
-                                        ImGui::GetColorU32(ImGuiCol_Border));
-    ImGui::Dummy(ImVec2(12 * gScale, h));
-}
-
-// Etiqueta compacta con fondo tintado (protocolo, tipo de evento...).
-void pill(const char* text, const ImVec4& col) {
-    ImFont* f = gSmall ? gSmall : ImGui::GetFont();
-    const float fs = fontPx(f);
-    const ImVec2 ts = f->CalcTextSizeA(fs, FLT_MAX, 0, text);
-    const float lh = ImGui::GetTextLineHeight();
-    const float padX = 6 * gScale, rh = std::min(lh, fs + 4 * gScale);
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    const ImVec2 a(p.x, p.y + (lh - rh) * 0.5f), b(p.x + ts.x + padX * 2, a.y + rh);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(a, b, ImGui::GetColorU32(withAlpha(col, 0.14f)), 4 * gScale);
-    dl->AddText(f, fs, ImVec2(a.x + padX, a.y + (rh - ts.y) * 0.5f), ImGui::GetColorU32(col), text);
-    ImGui::Dummy(ImVec2(b.x - a.x, lh));
-}
-
-// Franja de color a la izquierda de la celda actual (marca filas nuevas o cerradas).
-void rowStripe(ImU32 col) {
-    ImGuiTable* t = ImGui::GetCurrentTable();
-    if (!t) return;
-    const ImRect r = ImGui::TableGetCellBgRect(t, t->CurrentColumn);
-    ImGui::GetWindowDrawList()->AddRectFilled(r.Min, ImVec2(r.Min.x + 3 * gScale, r.Max.y), col | IM_COL32_A_MASK);
-}
-
-void tableHeaders() {
-    ImGui::PushStyleColor(ImGuiCol_Text, kHeaderText);
-    if (gBold) ImGui::PushFont(gBold);
-    ImGui::TableHeadersRow();
-    if (gBold) ImGui::PopFont();
-    ImGui::PopStyleColor();
-}
-
-void sectionTitle(const char* s) {
-    if (gBold) ImGui::PushFont(gBold);
-    ImGui::TextUnformatted(s);
-    if (gBold) ImGui::PopFont();
-}
 
 // Minigráfica de área dibujada a mano (más ligera que un ImPlot por tarjeta).
 void drawSpark(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::vector<float>& v, const ImVec4& col) {
@@ -158,31 +60,6 @@ void drawSpark(ImDrawList* dl, ImVec2 a, ImVec2 b, const std::vector<float>& v, 
     dl->Flags = saved;
     dl->AddPolyline(pts.data(), n, ImGui::GetColorU32(withAlpha(col, 0.9f)), ImDrawFlags_None, 1.5f * gScale);
 }
-
-template <typename T>
-int cmp3(const T& a, const T& b) { return a < b ? -1 : (b < a ? 1 : 0); }
-
-int cmpStrI(const std::string& a, const std::string& b) {
-    // vacíos siempre al final al ordenar ascendente
-    if (a.empty() != b.empty()) return a.empty() ? 1 : -1;
-    const size_t n = std::min(a.size(), b.size());
-    for (size_t i = 0; i < n; ++i) {
-        const auto x = static_cast<unsigned char>(asciiLower(a[i])), y = static_cast<unsigned char>(asciiLower(b[i]));
-        if (x != y) return x < y ? -1 : 1;
-    }
-    return cmp3(a.size(), b.size());
-}
-
-void textRight(const char* s) {
-    const float w = ImGui::CalcTextSize(s).x;
-    const float avail = ImGui::GetContentRegionAvail().x;
-    if (avail > w) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - w);
-    ImGui::TextUnformatted(s);
-}
-void textRight(const std::string& s) { textRight(s.c_str()); }
-void textRightInt(long long v) { textRight(std::to_string(v)); }
-
-void textMuted(const char* s) { ImGui::TextColored(kMuted, "%s", s); }
 
 ImVec4 statusColor(const char* st) {
     if (!std::strcmp(st, "ESTABLISHED")) return kGreen;
@@ -220,9 +97,6 @@ std::string joinServices(const ProcDetails& d) {
     return out;
 }
 
-// Término de filtro literal, aunque el nombre lleve espacios ("System Idle").
-std::string quoteTerm(const std::string& s) { return s.find(' ') == std::string::npos ? s : "\"" + s + "\""; }
-
 // El cortafuegos trata "::ffff:1.2.3.4" como lo que es: tráfico IPv4.
 Block ipBlock(const IpAddr& ip) {
     return {false, ip.isV4Mapped() ? IpAddr::fromV4(ip.b.data() + 12).str() : ip.str()};
@@ -240,8 +114,6 @@ std::string eventDetail(const ConnEvent& e) {
 }
 
 // ---- VirusTotal
-const ImVec4 kVtBad(0.96f, 0.30f, 0.45f, 1.0f);
-const ImVec4 kVtWarn(0.96f, 0.62f, 0.25f, 1.0f);
 const ImU32 kRowMalicious = IM_COL32(220, 40, 90, 52);
 const ImU32 kRowSuspicious = IM_COL32(245, 150, 60, 30);
 const ImU32 kRowRule = IM_COL32(158, 133, 250, 40);
@@ -430,6 +302,7 @@ void settingsReadLine(ImGuiContext*, ImGuiSettingsHandler*, void* entry, const c
     else if (std::sscanf(line, "HistoryDays=%d", &i) == 1) s->historyDays = std::clamp(i, 1, 3650);
     else if (std::sscanf(line, "NewCountry=%d", &i) == 1) s->newCountry = i != 0;
     else if (std::sscanf(line, "HistoryRange=%d", &i) == 1) s->historyRange = std::clamp(i, 0, 3);
+    else if (std::strncmp(line, "KeyLogFile=", 11) == 0) s->keyFile = line + 11;
     else if (Rule rule; std::strncmp(line, "Rule=", 5) == 0 && Rule::parse(line + 5, rule)) s->rules.push_back(std::move(rule));
 }
 
@@ -444,6 +317,7 @@ void settingsWriteAll(ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBuffer* b
                  s->vtEnabled, s->vtPerMinute, s->vtPerDay, s->vtKey);
     buf->appendf("Traffic=%d\nHistory=%d\nHistoryDays=%d\nNewCountry=%d\nHistoryRange=%d\n", s->traffic, s->history, s->historyDays,
                  s->newCountry, s->historyRange);
+    if (!s->keyFile.empty()) buf->appendf("KeyLogFile=%s\n", s->keyFile.c_str());
     for (const Rule& rule : s->rules) buf->appendf("Rule=%s\n", rule.serialize().c_str());
     buf->append("\n");
 }
@@ -455,11 +329,6 @@ enum ConnCol { CC_Proto, CC_Proc, CC_Pid, CC_Local, CC_Remote, CC_Port, CC_Servi
 enum HostCol { HC_Ip, HC_Host, HC_Scope, HC_Rep, HC_Vt, HC_Owner, HC_Country, HC_Total, HC_Active, HC_Rate, HC_Down, HC_Up, HC_Bytes, HC_Beacon, HC_Procs,
                HC_Ports, HC_First, HC_LastSeen, HC_Avg, HC_Last, HC_Min, HC_Count };
 
-// Organización y país: los da la reputación (Team Cymru) y, si no, VirusTotal.
-const std::string& orgOf(const RepResult& rep, const VtResult& vt) { return rep.org.empty() ? vt.owner : rep.org; }
-const std::string& countryOf(const RepResult& rep, const VtResult& vt) {
-    return rep.country.empty() ? vt.country : rep.country;
-}
 enum ProcCol { PC_Name, PC_Pid, PC_Signer, PC_Parent, PC_Vt, PC_Down, PC_Up, PC_Bytes, PC_Tcp, PC_Udp, PC_Listen, PC_Total, PC_Hosts, PC_Last, PC_Path,
                PC_Count };
 
@@ -476,7 +345,11 @@ App::App(CollectorThread& collector, Resolver& resolver, VirusTotal& vt, Reputat
     registerSettings();
 }
 
-App::~App() { flushHistory(); }
+App::~App() {
+    flushHistory();
+    capture_.stop();
+    if (ownKeyFile_) removeOwnKeys();
+}
 
 void App::registerSettings() {
     ImGuiSettingsHandler h;
@@ -556,7 +429,7 @@ void App::poll() {
 
 bool App::needsFrame() const {
     return dirty_ || collector_.hasPending() || history_.generation() != lastHistGen_ ||
-           blocker_.generation() != lastBlockGen_ ||
+           blocker_.generation() != lastBlockGen_ || contentChanged() ||
            ((resolver_.generation() != lastNameGen_ || vt_.generation() != lastVtGen_ ||
              rep_.generation() != lastRepGen_ || procInfo_.generation() != lastProcGen_) &&
             nowSeconds() - lastNameRebuild_ > 0.5);
@@ -859,6 +732,7 @@ void App::background() {
         rebuildViews();
         dirty_ = false;
     }
+    if (capture_.running()) refreshFlows();
 }
 
 const App::HostIntel& App::hostIntel(const IpAddr& ip, const std::string& ipStr) {
@@ -934,6 +808,13 @@ bool App::mutedHost(const HostStats& h, const HostIntel& info) {
     return false;
 }
 
+// El propio proceso y los que están por encima: así arbol:PID encuentra también a sus descendientes.
+void App::addTree(int pid, const ProcDetails& d) {
+    if (pid <= 0) return;
+    hay_.add(Field::Tree, std::to_string(pid));
+    for (int up : d.ancestors) hay_.add(Field::Tree, std::to_string(up));
+}
+
 void App::fillConn(const Conn& c, const HostIntel& host, const ProcIntel& proc) {
     hay_.clear();
     hay_.add(Field::Proto, protoName(c.proto));
@@ -965,6 +846,7 @@ void App::fillConn(const Conn& c, const HostIntel& host, const ProcIntel& proc) 
     hay_.add(Field::Path, proc.path);
     hay_.add(Field::Signer, proc.d.sign.label());
     hay_.add(Field::Parent, proc.d.parentLabel());
+    addTree(c.pid, proc.d);
 }
 
 void App::fillProc(const ProcStats& p, const ProcIntel& info) {
@@ -976,6 +858,7 @@ void App::fillProc(const ProcStats& p, const ProcIntel& info) {
     hay_.add(Field::Any, info.vt.verdict());
     hay_.add(Field::Signer, info.d.sign.label());
     hay_.add(Field::Parent, info.d.parentLabel());
+    addTree(p.pid, info.d);
 }
 
 // Pasa una conexión por las reglas de aviso. Las silenciadas no avisan ni se marcan.
@@ -994,7 +877,7 @@ void App::evalRules(const LiveConn& lc, const HostIntel& host, const ProcIntel& 
                 (pub && f.excludes(Field::Org) && orgOf(host.rep, host.vt).empty()) ||
                 (pub && f.excludes(Field::Country) && countryOf(host.rep, host.vt).empty()) ||
                 (f.excludes(Field::Signer) && sign == Signature::St::Pending) ||
-                ((f.excludes(Field::Parent) || f.excludes(Field::Proc)) && c.pid > 0 && !proc.d.ready))
+                ((f.excludes(Field::Parent) || f.excludes(Field::Tree) || f.excludes(Field::Proc)) && c.pid > 0 && !proc.d.ready))
                 continue;
         }
         if (mutedRow()) return;
@@ -1220,6 +1103,7 @@ void App::ensureEventRows() {
             hay_.add(Field::Path, proc.path);
             hay_.add(Field::Signer, proc.d.sign.label());
             hay_.add(Field::Parent, proc.d.parentLabel());
+            addTree(c.pid, proc.d);
             if (!query_.match(hay_)) continue;
         }
         eventRows_.push_back({&*it, info ? &info->name : &kNone});
@@ -1354,23 +1238,6 @@ void App::sortProcs() {
     });
 }
 
-// Lee la especificación de orden de la tabla actual; true si hay que reordenar.
-static bool takeSort(int& col, bool& asc, bool& dirty) {
-    if (ImGuiTableSortSpecs* sp = ImGui::TableGetSortSpecs()) {
-        if (sp->SpecsDirty) {
-            if (sp->SpecsCount > 0) {
-                col = int(sp->Specs[0].ColumnUserID);
-                asc = sp->Specs[0].SortDirection == ImGuiSortDirection_Ascending;
-            }
-            sp->SpecsDirty = false;
-            dirty = true;
-        }
-    }
-    const bool r = dirty;
-    dirty = false;
-    return r;
-}
-
 // ------------------------------------------------------------------ dibujo
 
 void App::frame() {
@@ -1382,6 +1249,7 @@ void App::frame() {
         rep_.setEnabled(settings.reputation);
         history_.configure(settings.history, settings.historyDays);
         applyVtSettings();
+        initContent();
         dirty_ = true;
     }
     poll();
@@ -1389,10 +1257,12 @@ void App::frame() {
         rebuildViews();
         dirty_ = false;
     }
+    if (capture_.running()) refreshFlows();
     gScale = scale;
     gBold = fonts.bold;
     gSmall = fonts.label;
     gIcons = fonts.icons;
+    gMono = fonts.mono;
 
     ImGuiIO& io = ImGui::GetIO();
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false)) focusFilter_ = true;
@@ -1457,6 +1327,11 @@ void App::frame() {
             drawBlocks();
             ImGui::EndTabItem();
         }
+        std::snprintf(label, sizeof label, capture_.running() ? "Contenido  \xC2\xB7  %zu###content" : "Contenido###content", flowList_.size());
+        if (beginTab(label, 7)) {
+            drawContent();
+            ImGui::EndTabItem();
+        }
         pendingTab_ = -1;
         ImGui::EndTabBar();
     }
@@ -1484,6 +1359,44 @@ bool App::beginTab(const char* label, int index) {
     ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(a.x + 6 * scale, b.y - 2 * scale), ImVec2(b.x - 6 * scale, b.y),
                                               ImGui::GetColorU32(kAccent), 1 * scale);
     return true;
+}
+
+// Mira que se arrastra hasta la ventana de un programa para ver sus conexiones.
+void App::drawPicker() {
+    const float h = ImGui::GetFrameHeight();
+    const bool active = picker_.dragging();
+    if (active) ImGui::PushStyleColor(ImGuiCol_Button, withAlpha(kAccent, 0.85f));
+    const bool clicked = ImGui::Button("##picker", ImVec2(h, h));
+    if (active) ImGui::PopStyleColor();
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    const ImVec2 c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+    const ImU32 col = ImGui::GetColorU32(ImGuiCol_Text);
+    const float r = 6 * scale, in = 3 * scale, out = 9 * scale, w = 1.4f * scale;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddCircle(c, r, col, 0, w);
+    dl->AddLine(ImVec2(c.x - out, c.y), ImVec2(c.x - in, c.y), col, w);
+    dl->AddLine(ImVec2(c.x + in, c.y), ImVec2(c.x + out, c.y), col, w);
+    dl->AddLine(ImVec2(c.x, c.y - out), ImVec2(c.x, c.y - in), col, w);
+    dl->AddLine(ImVec2(c.x, c.y + in), ImVec2(c.x, c.y + out), col, w);
+    if (!active)
+        ImGui::SetItemTooltip("Arrastra esta mira hasta la ventana de un programa para ver sus conexiones.\n"
+                              "NetAnalyzer se aparta mientras arrastras. Esc cancela.");
+    if (!active && ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) picker_.start();
+    else if (clicked && !active) toast("Mantén pulsada la mira y suéltala sobre la ventana de un programa");
+    if (picker_.update() == WindowPicker::State::Picked) showProgram(picker_.target().pid, picker_.target().name);
+}
+
+void App::showProgram(int pid, const std::string& name) {
+    // Muchos programas (navegadores, Teams, VS Code...) abren sus conexiones desde un proceso hijo, no desde el de la
+    // ventana. El Explorador es la excepción: de él cuelga casi todo lo que abre el usuario.
+    const bool shell = toLower(name) == "explorer.exe";
+    setFilter((shell ? "pid:" : "arbol:") + std::to_string(pid));
+    pendingTab_ = 0;
+    rebuildViews();  // ya, para saber si hay algo que enseñar
+    dirty_ = false;
+    const std::string who = (name.empty() ? "Proceso" : name) + " (PID " + std::to_string(pid) + ")";
+    if (connRows_.empty()) toast(who + ": sin conexiones visibles ahora. Si abre alguna, aparecerá aquí");
+    else toast("Conexiones de " + who + (shell ? "" : " y sus procesos hijos"));
 }
 
 void App::drawToolbar() {
@@ -1527,6 +1440,10 @@ void App::drawToolbar() {
     }
     ImGui::SetItemTooltip("Cada cuánto se consulta al sistema. Conexiones más cortas que esto pueden no verse.");
     ImGui::SameLine();
+    if (WindowPicker::supported()) {
+        drawPicker();
+        ImGui::SameLine();
+    }
 
     // Acciones a la derecha; el filtro ocupa el hueco intermedio.
     const bool vtOn = vtActive();
@@ -1552,7 +1469,7 @@ void App::drawToolbar() {
     if (filter_[0]) ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     ImGui::SetItemTooltip("Ctrl+F. Varias palabras se combinan; \"-texto\" excluye.\n"
-                          "Por campo: proc:  pid:  ip:  puerto:  host:  servicio:  estado:  org:  pais:  ruta:  proto:  firma:  padre:\n"
+                          "Por campo: proc:  pid:  ip:  puerto:  host:  servicio:  estado:  org:  pais:  ruta:  proto:  firma:  padre:  arbol:\n"
                           "Valor exacto con =, p. ej. ip:=1.2.3.4. \"periodico\" muestra las conexiones periódicas.\n"
                           "Ejemplo: proc:chrome puerto:443 -estado:TIME_WAIT");
     if (gIcons)
@@ -1767,6 +1684,8 @@ void App::connMenu(const Conn& c, const std::string& host, const ProcIntel& proc
         muteMenu(c.rstr, hostIntel(c.raddr, c.rstr));
         ImGui::Separator();
     }
+    if (ImGui::MenuItem("Ver detalles y contenido", "Doble clic")) showContent(c);
+    if (c.pid > 0 && ImGui::MenuItem("Ficha del proceso...")) openProcCard(c.pid, c.pname);
     if (ImGui::MenuItem("Copiar fila")) ImGui::SetClipboardText(connText(c).c_str());
     if (!c.pname.empty() && ImGui::MenuItem("Filtrar por este proceso")) setFilter(quoteTerm(c.pname));
     if (ImGui::MenuItem("Crear regla a partir de esta conexión...")) {
@@ -1864,9 +1783,11 @@ void App::drawConnections() {
             else if (r.ruled) rowStripe(kRowRule);
             const ConnKey key = keyOf(c);
             if (ImGui::Selectable("##row", hasSelConn_ && selConn_ == key,
-                                  ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
+                                  ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap |
+                                      ImGuiSelectableFlags_AllowDoubleClick)) {
                 selConn_ = key;
                 hasSelConn_ = true;
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) showContent(c);
             }
             if (ImGui::BeginPopupContextItem("##ctx")) {
                 connMenu(c, r.host->name, *r.proc);
@@ -2219,7 +2140,7 @@ void App::drawProcesses() {
     if (chip("Solo con conexiones activas", &settings.procsOnlyActive, kGreen)) settingsChanged();
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Doble clic: ver sus conexiones  \xC2\xB7  Clic derecho: más opciones");
+    ImGui::TextDisabled("Doble clic: ver sus conexiones  \xC2\xB7  Clic derecho: ficha del proceso y más opciones");
     const ImGuiTableFlags flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable | ImGuiTableFlags_Hideable |
                                   ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersOuter |
                                   ImGuiTableFlags_BordersV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
@@ -2265,6 +2186,8 @@ void App::drawProcesses() {
                 pendingTab_ = 0;
             }
             if (ImGui::BeginPopupContextItem("##ctx")) {
+                if (p.pid > 0 && ImGui::MenuItem("Ficha del proceso...")) openProcCard(p.pid, p.name);
+                if (canLogKeys(row.info->path) && ImGui::MenuItem("Abrir otra vez registrando sus claves TLS...")) askLaunch(row.info->path);
                 if (ImGui::MenuItem("Ver sus conexiones")) {
                     setFilter(p.name.empty() ? "pid:" + pidText(p.pid) : quoteTerm(p.name));
                     pendingTab_ = 0;
@@ -2954,6 +2877,8 @@ void App::drawModals() {
     drawRuleEditor();
     drawActionPrompt();
     drawAdminPrompt();
+    drawKeys();
+    drawProcCard();
 }
 
 void App::applyVtSettings() {
@@ -3069,7 +2994,7 @@ void App::toast(const std::string& msg, bool error) {
 }
 
 void App::exportCsv() {
-    static const char* tabNames[] = {"conexiones", "hosts", "procesos", "eventos", "alertas", "historial", "bloqueos"};
+    static const char* tabNames[] = {"conexiones", "hosts", "procesos", "eventos", "alertas", "historial", "bloqueos", "contenido"};
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
 #ifdef _WIN32
@@ -3150,6 +3075,12 @@ void App::exportCsv() {
         case 6:
             row({"Tipo", "Bloqueado", "Activo"});
             for (const Block& b : blocker_.state().blocks) row({b.program ? "programa" : "ip", b.target, b.enabled ? "1" : "0"});
+            break;
+        case 7:
+            row({"Hora", "Proceso", "PID", "Protocolo", "Cliente", "Servidor", "Contenido", "Enviado_B", "Recibido_B"});
+            for (const FlowInfo& f : flowList_)
+                row({fmtClockMs(f.first), f.pname, pidText(f.pid), f.kind, fmtAddr(f.addr[0].str(), f.port[0], f.addr[0].family == 6),
+                     fmtAddr(f.addr[1].str(), f.port[1], f.addr[1].family == 6), f.title, std::to_string(f.bytes[0]), std::to_string(f.bytes[1])});
             break;
         case 5:
             row({"Ultima_vez", "Primera_vez", "Proceso", "Proto", "IP remota", "Puerto", "Host", "Organizacion", "Pais",

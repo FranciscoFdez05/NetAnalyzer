@@ -15,6 +15,7 @@ Technical detail on NetAnalyzer: how it is built, how each part works, and how t
 - [Reputation](#reputation)
 - [VirusTotal](#virustotal)
 - [Traffic](#traffic)
+- [Content and TLS keys](#content-and-tls-keys)
 - [Closing and blocking](#closing-and-blocking)
 - [History](#history)
 - [Configuration](#configuration)
@@ -49,6 +50,8 @@ The interface owns the data (`Tracker`) and never waits for the network or the d
 | `History` | Reading and writing the database |
 | `Blocker` | Firewall operations |
 | `TrafficMonitor` | Receiving Windows network events |
+| `Capture` | One reader per network interface and another that looks for new interfaces |
+| `Inspector` | Decrypts TLS and separates the HTTP in what was captured |
 
 ### Drawing
 
@@ -77,6 +80,9 @@ NetAnalyzer/
 |---|---|
 | `app/main.cpp` | Window, theme, fonts and draw loop |
 | `app/app.cpp` | Tables, charts, menus, dialogs, settings and CSV export |
+| `app/content.cpp` | Content, TLS keys and process card |
+| `app/ui.cpp` | Shared colors and widgets |
+| `app/picker.cpp` | Crosshair for choosing a program by its window (Windows) |
 | `core/collector.cpp` | Sampling thread and common collector interface |
 | `core/tracker.cpp` | Turns samples into events and statistics per host and process |
 | `core/filter.cpp` | Filter: free text, fields and exclusions |
@@ -88,6 +94,11 @@ NetAnalyzer/
 | `core/procinfo.cpp` | Signature, services and parent process |
 | `core/history.cpp` | SQLite history |
 | `core/traffic.cpp` | Parsing of traffic events |
+| `core/capture.cpp` | Packet capture with Npcap or libpcap |
+| `core/flow.cpp` | Packet parsing and TCP reassembly |
+| `core/tls.cpp`, `core/crypto.cpp` | Session keys and TLS decryption |
+| `core/httpview.cpp`, `core/inflate.cpp` | HTTP/1.x, HTTP/2 and decompression |
+| `core/inspector.cpp` | Background content analysis |
 | `core/netcontrol.cpp` | Closing connections and blocking: checks and queue |
 | `core/http.cpp` | Minimal HTTPS: WinHTTP on Windows, libcurl elsewhere |
 | `core/sha256.cpp` | SHA-256: BCrypt on Windows, portable elsewhere |
@@ -146,7 +157,7 @@ Many browsers use their own resolver or encrypted DNS (DoH) and do not fill the 
 | `field:value` | Only in that field |
 | `field:=value` | Exact value |
 
-All terms must match. `pid` and `puerto` always need the exact value.
+All terms must match. `pid`, `arbol` and `puerto` always need the exact value.
 
 | Field | Aliases | Contents |
 |---|---|---|
@@ -163,10 +174,13 @@ All terms must match. `pid` and `puerto` always need the exact value.
 | `proto` | — | `tcp` or `udp` |
 | `firma` | `editor` | Publisher, `sin firmar` (unsigned) or `firma no válida` (invalid signature) |
 | `padre` | `parent` | Parent process |
+| `arbol` | `árbol`, `tree` | PID of the process or of any of its ancestors |
 
 These also work as free text: `periodico` (periodic), `malicioso` (malicious), `sospechoso` (suspicious), the name of a blocklist, and the scope (`pública`, `privada`, `loopback`).
 
 Each tab filters by the data it has. *Hosts / IPs*, for example, knows neither the path nor the signature, so filtering by those fields leaves it empty.
+
+On Windows, dragging the toolbar crosshair onto a window applies `arbol:` with the PID of its program. Child processes are included because many programs, such as browsers, open their connections from them. File Explorer uses `pid:` instead, since almost everything the user opens descends from it. With `arbol:` active, *Hosts / IPs* and *Historial* are empty.
 
 ## Rules and alerts
 
@@ -189,6 +203,8 @@ Everything is obtained on your computer, without administrator rights and withou
 - **Editor (firma)** (publisher, signature), Windows only: who signs the executable, including the catalog signatures used by system files. "sin firmar" (unsigned) is common in free software. "firma no válida" (invalid signature) means that the file was modified or that Windows does not trust the certificate. Certificate revocation is not checked, because that would require an Internet connection.
 - **Proceso padre** (parent process): what launched it. "(terminado)" (ended) means that process no longer exists.
 - **Services**, Windows only: those inside each `svchost.exe` (`Dnscache`, `BITS`...).
+
+The **process card** (*Ficha del proceso*, right-click) also gathers the command line, user, rights, version, CPU, memory, threads, start time, the whole chain of processes that launched it and its connections. Some data may be missing for protected processes or those of another user.
 
 ## Periodic connections
 
@@ -249,6 +265,39 @@ Windows only, as administrator. The data comes from an ETW session of the `Micro
 - The total in the status bar does not include localhost.
 - Only one NetAnalyzer window can measure at a time.
 
+## Content and TLS keys
+
+The **Contenido** (content) tab shows what each program on this computer sends and receives. It uses [Npcap](https://npcap.com/) on Windows and `libpcap` on Linux and macOS; they are not bundled, the installed one is loaded. Without it, the rest of the program works as usual.
+
+- Capturing is always off when the program opens. What is captured stays in memory only, except what you save by hand.
+- It does not enable promiscuous mode: traffic from other computers is not visible.
+- Npcap can capture without administrator rights, unless it was installed with restricted access. Linux and macOS usually need root.
+- Unencrypted traffic (HTTP, DNS...) is shown directly.
+
+### Decrypting TLS
+
+It needs the keys of each session, which only the connecting program knows. The `SSLKEYLOGFILE` format is supported, the same one Wireshark uses:
+
+1. **Open a program logging its keys**, from *Claves TLS...* or by right-clicking a process. A browser must be fully closed first.
+2. **Use a key file** that another program already writes. If the `SSLKEYLOGFILE` variable exists, it is used automatically.
+3. **Paste keys**, one per line.
+
+Capturing must be running when the connection opens, because its initial handshake is needed. Keys can be added later.
+
+| Decrypted | Not decrypted |
+|---|---|
+| TLS 1.2 and 1.3 with AES-GCM, ChaCha20-Poly1305 and AES-CBC | TLS 1.1 and older, and other ciphers |
+| HTTP/1.x and HTTP/2, with gzip and deflate bodies | HTTP/3 (QUIC), SSH and br or zstd bodies |
+| Programs that support `SSLKEYLOGFILE`: Chrome, Firefox, curl with OpenSSL... | Programs that use the Windows TLS (Schannel) |
+
+A server's private key does not help: with current key exchange it cannot decrypt captured traffic.
+
+A record is only shown if its authentication is correct: a wrong key gives a warning, not garbage.
+
+### Limits
+
+Up to 4 MB per direction of each conversation, 256 MB in total and 5000 conversations are kept; then the oldest are forgotten. For QUIC, 64 KB are kept. IP fragments are not reassembled. A connection shorter than the sampling interval may appear without a process.
+
 ## Closing and blocking
 
 Windows only, as administrator. Confirmation is always requested.
@@ -306,6 +355,7 @@ It is a Dear ImGui `.ini` file. Tables store their columns there, and NetAnalyze
 | `HistoryDays` | `30` | Days to keep it (1 to 3650) |
 | `NewCountry` | `1` | Alert on new countries |
 | `HistoryRange` | `0` | Period shown: 0 = 24 hours, 1 = 7 days, 2 = 30 days, 3 = everything |
+| `KeyLogFile` | empty | TLS key file chosen by the user |
 | `Rule` | — | One line per rule |
 
 Edit it with NetAnalyzer closed: it is written again on exit.
@@ -314,7 +364,7 @@ Edit it with NetAnalyzer closed: it is written again on exit.
 
 | Option | Effect |
 |---|---|
-| `--tab=N` | Opens on a tab: 0 Conexiones, 1 Hosts / IPs, 2 Procesos, 3 Actividad, 4 Reglas y alertas, 5 Historial, 6 Bloqueos (Windows only) |
+| `--tab=N` | Opens on a tab: 0 Conexiones, 1 Hosts / IPs, 2 Procesos, 3 Actividad, 4 Reglas y alertas, 5 Historial, 6 Bloqueos (Windows only), 7 Contenido |
 
 ## Files and formats
 
@@ -326,6 +376,7 @@ All of them except the CSV files live in the settings folder. Both caches are wr
 | `netanalyzer_listas.txt` | Downloaded blocklists |
 | `netanalyzer_virustotal.tsv` | VirusTotal cache and daily usage |
 | `netanalyzer_historial.db` | History (SQLite, WAL mode) |
+| `netanalyzer_claves.log` | TLS keys of programs opened from NetAnalyzer. Deleted when it closes |
 | `netanalyzer_<tab>_<date>.csv` | Exports, in the folder it is run from |
 
 ### Rules
@@ -402,7 +453,9 @@ On Linux and macOS it also links against the system's libcurl.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-There are 305 checks on Windows, with no dependencies and no network. They cover addresses, SHA-256, tracker, filter, rules, periodicity, processes, history, traffic, blocking, blocklists, verdicts and the system's real collector. They create no firewall rules and do not test the interface.
+There are 648 checks on Windows, with no dependencies and no network. They cover addresses, SHA-256, tracker, filter, rules, periodicity, processes, history, traffic, content, TLS decryption, HTTP, blocking, blocklists, verdicts and the system's real collector. They create no firewall rules and do not test the interface.
+
+The TLS samples in `tests/tls_fixtures.h` are generated with `tests/make_tls_fixtures.py`; there is no need to repeat it to build.
 
 CI (`.github/workflows/build.yml`) builds and tests on every push to `main` and on every pull request:
 

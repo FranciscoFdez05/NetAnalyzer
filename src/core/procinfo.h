@@ -11,6 +11,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 struct Signature {
@@ -26,6 +27,7 @@ struct ProcDetails {
     bool ready = false;       // false: aún no se ha consultado
     int ppid = -1;
     std::string parent;       // nombre del proceso padre; vacío si ya terminó
+    std::vector<int> ancestors;  // PID del padre, del abuelo...
     std::vector<std::string> services;      // nombres cortos ("Dnscache")
     std::vector<std::string> serviceNames;  // nombres descriptivos ("Cliente DNS")
     Signature sign;
@@ -34,7 +36,30 @@ struct ProcDetails {
     std::string servicesLabel() const;  // "Dnscache" / "BFE, mpssvc +2"
 };
 
+struct ProcEntry;
+
+// Ficha de un proceso concreto, para la ventana de detalles. Lo que no se puede leer queda vacío o negativo.
+struct ProcExtra {
+    bool running = false;
+    std::string commandLine, user, arch;
+    std::string description, product, version;  // recurso de versión del ejecutable (Windows)
+    double started = 0;                         // segundos desde epoch
+    double cpuSeconds = -1;
+    int64_t memory = -1, privateMemory = -1;    // bytes
+    int threads = -1, handles = -1;             // handles: descriptores abiertos en Linux
+    int elevated = -1;                          // 1: con permisos de administrador / root
+    int64_t fileSize = -1;
+    double fileModified = 0;
+    std::vector<std::pair<int, std::string>> ancestors;  // del padre hacia arriba
+};
+// Reúne la ficha: los datos del SO más los antepasados y el archivo. Puede tardar: fuera de la interfaz.
+ProcExtra processCard(int pid, const std::string& path);
+std::vector<std::pair<int, std::string>> processAncestors(int pid, const std::unordered_map<int, ProcEntry>& procs);
+
 // ---- dependiente del SO (platform/procinfo_<so>.cpp)
+void readProcessExtra(int pid, const std::string& path, ProcExtra& out);
+// Abre un programa con SSLKEYLOGFILE apuntando a `keyFile`, sin heredar los permisos de administrador.
+bool launchWithKeyLog(const std::string& exe, const std::string& args, const std::string& keyFile, std::string& err);
 struct ProcEntry {
     int ppid = -1;
     std::string name;

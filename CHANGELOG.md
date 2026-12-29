@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0 — 2026-12-29
+
+### Cambiado
+- Doble clic en una conexión abre su contenido en la pestaña nueva *Contenido*, con un resumen de la conexión: versión de TLS, latencia y retransmisiones.
+- `Ctrl+8` abre la pestaña *Contenido*, además de los atajos `Ctrl+1` a `Ctrl+7`.
+
+### Añadido
+- **Contenido**: pestaña nueva que muestra qué envía y recibe cada programa de tu equipo. El HTTP, el DNS y lo demás sin cifrar se lee directamente, en texto o en hexadecimal. Necesita [Npcap](https://npcap.com/) en Windows o `libpcap` en Linux; no se incluyen, y sin ellos el resto del programa funciona igual. La captura está siempre desactivada al abrir y lo capturado queda en memoria, salvo lo que guardes.
+- **HTTPS en claro**, como en Wireshark: con las claves de sesión del programa se descifran TLS 1.2 y 1.3 y se muestran las peticiones y respuestas de HTTP/1.x y HTTP/2. Las claves se obtienen abriendo el programa desde *Claves TLS...*, con un archivo `SSLKEYLOGFILE` o pegándolas. No descifra HTTP/3 (QUIC) ni los programas que usan el TLS de Windows.
+- **Ficha del proceso**, con clic derecho: línea de comandos, usuario, permisos, versión, CPU, memoria, hora de inicio, los procesos que lo lanzaron y sus conexiones.
+- **Mira para elegir un programa** en Windows: arrástrala desde la barra de herramientas hasta una ventana para ver solo sus conexiones y las de sus procesos hijos.
+- Filtro `arbol:PID`: las conexiones de un proceso y de todos los que cuelgan de él.
+
 ## 1.1.0 — 2026-12-29
 
 ### Cambiado

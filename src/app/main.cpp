@@ -190,18 +190,33 @@ void loadFonts(float px, float rasterScale, AppFonts& out) {
         out.bold = add(bold, px, true);
         out.big = add(bold, px * 1.6f, false);
         out.label = add(bold, px * 0.85f, false);
-        return;
+        break;
     }
-    out.icons = false;
     auto def = [&](float size) {
         ImFontConfig cfg;
         cfg.SizePixels = 13.0f * size / 16.0f * rasterScale;
         return io.Fonts->AddFontDefault(&cfg);
     };
-    out.normal = def(px);
-    out.bold = out.normal;
-    out.big = def(px * 1.6f);
-    out.label = out.normal;
+    if (!out.normal) {
+        out.icons = false;
+        out.normal = def(px);
+        out.bold = out.normal;
+        out.big = def(px * 1.6f);
+        out.label = out.normal;
+    }
+    for (const char* path : {
+#if defined(_WIN32)
+             "C:\\Windows\\Fonts\\consola.ttf",
+#elif defined(__APPLE__)
+             "/System/Library/Fonts/Supplemental/Courier New.ttf", "/Library/Fonts/Courier New.ttf",
+#else
+             "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+             "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf", "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+             "/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf",
+#endif
+         })
+        if (!out.mono && fileExists(path)) out.mono = add(path, px * 0.92f, false);
+    if (!out.mono) out.mono = def(px);
 }
 
 #ifdef _WIN32
@@ -282,7 +297,7 @@ void setWindowIcon(GLFWwindow* win) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    int startTab = -1;  // --tab=0..6 abre directamente en esa pestaña
+    int startTab = -1;  // --tab=0..7 abre directamente en esa pestaña
     for (int i = 1; i < argc; ++i)
         if (std::strncmp(argv[i], "--tab=", 6) == 0) startTab = std::atoi(argv[i] + 6);
 #ifdef _WIN32

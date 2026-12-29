@@ -5,6 +5,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -12,9 +13,12 @@
 #include <utility>
 #include <vector>
 
+#include "app/picker.h"
+#include "core/capture.h"
 #include "core/collector.h"
 #include "core/filter.h"
 #include "core/history.h"
+#include "core/inspector.h"
 #include "core/netcontrol.h"
 #include "core/procinfo.h"
 #include "core/reputation.h"
@@ -32,6 +36,7 @@ struct AppFonts {
     ImFont* bold = nullptr;
     ImFont* big = nullptr;
     ImFont* label = nullptr;  // seminegrita pequeña (títulos de tarjetas, etiquetas)
+    ImFont* mono = nullptr;   // ancho fijo (contenido y hexadecimal)
     bool icons = false;
 };
 
@@ -59,13 +64,14 @@ public:
         int historyDays = 30;      // cuánto se conserva
         bool newCountry = true;    // avisar si un programa habla con un país nuevo (con el historial activo)
         int historyRange = 0;      // periodo que se muestra en la pestaña
+        std::string keyFile;       // registro de claves TLS elegido por el usuario
     };
 
     App(CollectorThread& collector, Resolver& resolver, VirusTotal& vt, Reputation& rep, ProcInfo& procInfo,
         History& history);
     ~App();
 
-    static constexpr int kTabs = 7;
+    static constexpr int kTabs = 8;
 
     void background();         // con la ventana minimizada: acumula datos y vigila las alertas
     bool needsFrame() const;   // hay datos nuevos que dibujar
@@ -103,6 +109,7 @@ private:
                const std::string& filter);
     // Rellenan hay_ con los datos de una fila para pasarla por un filtro o una regla.
     void fillConn(const Conn& c, const HostIntel& host, const ProcIntel& proc);
+    void addTree(int pid, const ProcDetails& d);
     void fillHistory(const HistoryRow& h);
     void fillProc(const ProcStats& p, const ProcIntel& info);
     bool muted(const Rule& r, const HostStats& h, const HostIntel& info);
@@ -154,6 +161,8 @@ private:
     void drawActivity();
     void drawRules();
     void drawHistory();
+    void drawPicker();
+    void showProgram(int pid, const std::string& name);
     void drawFiltersButton();
     void drawRuleEditor();
     void drawEventsTable(const char* id, const std::vector<EventRow>& rows, bool compact);
@@ -166,12 +175,68 @@ private:
     const std::string& exePath(int pid, const std::string& name);
     void drawVtSettings();
     void drawLicenses();
+    // ---- contenido de las conexiones y ficha de proceso (content.cpp)
+    struct TextLine { std::string text; int color; };  // color: índice de kLineColors
+    struct TextView {
+        std::vector<TextLine> lines;
+        bool cut = false;  // hay más de lo que se muestra
+    };
+    struct CardJob;
+    void initContent();
+    bool contentChanged() const;
+    void refreshFlows();
+    void matchOwners();
+    void showContent(const Conn& c);
+    void selectFlow(uint64_t id);
+    void toggleCapture();
+    void drawContent();
+    void drawFlowTable();
+    void drawFlowDetail();
+    void drawFlowSummary(const Analysis* a);
+    void drawHttp(const Analysis& a);
+    void drawTextView(const char* id, const TextView& v);
+    void drawKeys();
+    void askLaunch(const std::string& exe);
+    void removeOwnKeys();
+    void openProcCard(int pid, const std::string& name);
+    void drawProcCard();
+    void saveBytes(const char* what, const char* ext, const std::string& data);
+    static bool canLogKeys(const std::string& path);
     bool licensesRequested_ = false;
     void applyVtSettings();
 
     void sortConns();
     void sortHosts();
     void sortProcs();
+
+    Inspector inspector_;
+    Capture capture_{inspector_.flows};
+    std::vector<FlowInfo> flowList_;     // lo que pasa el filtro, ya ordenado
+    uint64_t lastFlowGen_ = 0, lastAnalysisGen_ = 0;
+    double flowsRead_ = 0;
+    std::string flowFilter_;
+    SortState flowSort_{0, false};
+    uint64_t selFlow_ = 0;
+    Conn contentConn_;  // conexión de la que se pidieron los detalles
+    bool hasContentConn_ = false;
+    std::shared_ptr<const Analysis> analysis_;
+    size_t selHttp_ = 0;
+    TextView textView_, hexView_, httpView_;
+    bool textReady_ = false, hexReady_ = false;
+    size_t httpReady_ = size_t(-1);
+    bool pickHttp_ = false;  // al elegir una conversación con HTTP se abre esa vista
+    bool keysRequested_ = false;
+    bool ownKeyFile_ = false;  // este NetAnalyzer creó el registro de claves: lo borra al salir
+    char keyPath_[1024] = {0}, launchExe_[1024] = {0}, launchArgs_[512] = {0};
+    std::vector<char> keyText_;
+    int cardPid_ = -1;
+    std::string cardName_;
+    bool cardOpen_ = false, cardFocus_ = false;
+    double cardAsked_ = 0;
+    std::shared_ptr<CardJob> cardJob_;
+    ProcExtra card_;
+    bool cardReady_ = false;
+    double cardCpu_ = -1, cardCpuAt_ = 0, cardCpuPct_ = -1;
 
     CollectorThread& collector_;
     Resolver& resolver_;
@@ -266,6 +331,7 @@ private:
     int currentTab_ = 0;
     int pendingTab_ = -1;
     bool focusFilter_ = false;
+    WindowPicker picker_;
 
     int killPid_ = -1;
     std::string killName_;

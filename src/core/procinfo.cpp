@@ -23,7 +23,7 @@ std::string fileStamp(const std::string& path) {
 }
 
 bool sameDetails(const ProcDetails& a, const ProcDetails& b) {
-    return a.ready == b.ready && a.ppid == b.ppid && a.parent == b.parent && a.services == b.services &&
+    return a.ready == b.ready && a.ppid == b.ppid && a.parent == b.parent && a.ancestors == b.ancestors && a.services == b.services &&
            a.serviceNames == b.serviceNames;
 }
 
@@ -61,6 +61,7 @@ ProcDetails describeProcess(int pid, const std::unordered_map<int, ProcEntry>& p
     d.ppid = it->second.ppid;
     const auto parent = procs.find(d.ppid);
     if (d.ppid > 0 && parent != procs.end() && parent->second.start <= it->second.start) d.parent = parent->second.name;
+    for (const auto& up : processAncestors(pid, procs)) d.ancestors.push_back(up.first);
     if (const auto s = services.find(pid); s != services.end()) {
         for (const ServiceEntry& e : s->second) {
             d.services.push_back(e.name);
@@ -68,6 +69,37 @@ ProcDetails describeProcess(int pid, const std::unordered_map<int, ProcEntry>& p
         }
     }
     return d;
+}
+
+std::vector<std::pair<int, std::string>> processAncestors(int pid, const std::unordered_map<int, ProcEntry>& procs) {
+    std::vector<std::pair<int, std::string>> out;
+    auto it = procs.find(pid);
+    while (it != procs.end() && out.size() < 32) {
+        const auto parent = procs.find(it->second.ppid);
+        // Más nuevo que el hijo: el PID se ha reutilizado y ya no es su padre.
+        if (it->second.ppid <= 0 || parent == procs.end() || parent == it || parent->second.start > it->second.start) break;
+        out.push_back({parent->first, parent->second.name});
+        it = parent;
+    }
+    return out;
+}
+
+ProcExtra processCard(int pid, const std::string& path) {
+    ProcExtra out;
+    std::unordered_map<int, ProcEntry> procs;
+    listProcesses(procs);
+    out.running = procs.count(pid) > 0;
+    if (out.running) {
+        readProcessExtra(pid, path, out);
+        out.ancestors = processAncestors(pid, procs);
+    }
+    if (path.empty()) return out;
+    std::error_code ec;
+    const auto p = std::filesystem::u8path(readablePath(path));
+    if (const auto size = std::filesystem::file_size(p, ec); !ec) out.fileSize = int64_t(size);
+    if (const auto time = std::filesystem::last_write_time(p, ec); !ec)  // C++17 no convierte entre relojes: se compara con ahora
+        out.fileModified = nowSeconds() - std::chrono::duration<double>(std::filesystem::file_time_type::clock::now() - time).count();
+    return out;
 }
 
 ProcInfo::ProcInfo() {
@@ -131,6 +163,8 @@ void ProcInfo::processLoop() {
                 ProcDetails d = describeProcess(pid, procs, services);
                 const uint64_t start = p == procs.end() ? 0 : p->second.start;
                 if (!first && start == e.start && d.parent.empty()) d.parent = e.d.parent;  // el padre acaba de terminar
+                // Si termina uno de en medio, la cadena se corta ahí: se conserva la que se conocía.
+                if (!first && start == e.start && d.ancestors.size() < e.d.ancestors.size()) d.ancestors = e.d.ancestors;
                 changed |= first || !sameDetails(e.d, d);
                 e.d = std::move(d);
                 e.start = start;
