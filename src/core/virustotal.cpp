@@ -230,11 +230,11 @@ VirusTotal::Status VirusTotal::status() const {
 
 std::string VirusTotal::hashFor(const std::string& path) {
     std::error_code ec;
-    const auto p = std::filesystem::u8path(path);
+    const auto p = std::filesystem::u8path(readablePath(path));
     const auto size = std::filesystem::file_size(p, ec);
     if (ec) return {};
     const auto mtime = std::filesystem::last_write_time(p, ec).time_since_epoch().count();
-    const std::string key = path + "|" + std::to_string(size) + "|" + std::to_string(mtime);
+    const std::string key = path + "|" + std::to_string(size) + "|" + std::to_string(static_cast<long long>(mtime));
     {
         std::lock_guard<std::mutex> lk(mutex_);
         auto it = hashCache_.find(key);

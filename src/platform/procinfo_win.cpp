@@ -1,5 +1,6 @@
 // Windows: árbol de procesos (NtQuerySystemInformation), servicios (SCM) y firma Authenticode (WinVerifyTrust).
 // Nada de esto requiere administrador ni usa la red.
+#include "core/common.h"
 #include "core/procinfo.h"
 
 #include <windows.h>
@@ -177,7 +178,7 @@ bool signaturesSupported() { return true; }
 
 Signature verifySignature(const std::string& path) {
     Signature out;
-    const std::wstring w = std::filesystem::u8path(path).wstring();
+    const std::wstring w = std::filesystem::u8path(readablePath(path)).wstring();
     const HANDLE file = CreateFileW(w.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                     nullptr, OPEN_EXISTING, 0, nullptr);
     if (file == INVALID_HANDLE_VALUE) {

@@ -108,3 +108,6 @@ inline char asciiLower(char c) { return c >= 'A' && c <= 'Z' ? char(c + ('a' - '
 std::string toLower(std::string s);
 // Escribe en un temporal y lo renombra: si el programa se cierra a medias no se pierde el archivo anterior.
 bool writeFileAtomic(const std::string& path, const std::string& content);
+// Ruta con la que abrir un archivo del sistema: la versión de 32 bits en un Windows de 64 vería SysWOW64 en lugar
+// de System32. En los demás casos, la misma.
+std::string readablePath(const std::string& path);

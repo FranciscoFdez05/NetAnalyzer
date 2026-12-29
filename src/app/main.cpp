@@ -306,7 +306,7 @@ int main(int argc, char** argv) {
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
     glfwWindowHint(GLFW_SAMPLES, 4);
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);  // se muestra ya ajustada y centrada
-    const char* title = "NetAnalyzer v" NETANALYZER_VERSION " - Explorador de conexiones de red";
+    const char* title = "NetAnalyzer " NETANALYZER_VERSION " - Explorador de conexiones de red";
     // 1720x950: caben todas las columnas de la tabla de conexiones sin desplazamiento horizontal.
     GLFWwindow* win = glfwCreateWindow(1720, 950, title, nullptr, nullptr);
     if (!win) {

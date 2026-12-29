@@ -165,6 +165,8 @@ private:
     void vtProcMenu(int pid, const std::string& name, const VtResult& vt, const std::string& path);
     const std::string& exePath(int pid, const std::string& name);
     void drawVtSettings();
+    void drawLicenses();
+    bool licensesRequested_ = false;
     void applyVtSettings();
 
     void sortConns();

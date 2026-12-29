@@ -88,13 +88,14 @@ std::string sha256Hex(const void* data, size_t len) {
 }
 
 #ifdef _WIN32
+#include "core/common.h"
 // En Windows se usa BCrypt (CNG): aprovecha las instrucciones SHA del procesador y es
 // unas 4 veces más rápido que la versión portable.
 #include <windows.h>
 #include <bcrypt.h>
 
 std::string sha256File(const std::string& utf8Path) {
-    std::ifstream f(std::filesystem::u8path(utf8Path), std::ios::binary);
+    std::ifstream f(std::filesystem::u8path(readablePath(utf8Path)), std::ios::binary);
     if (!f) return {};
     BCRYPT_ALG_HANDLE alg = nullptr;
     BCRYPT_HASH_HANDLE hash = nullptr;

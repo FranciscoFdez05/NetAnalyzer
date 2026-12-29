@@ -10,6 +10,7 @@
 #include <fstream>
 #include <map>
 
+#include "licenses.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "implot.h"
@@ -2861,6 +2862,15 @@ void App::drawStatusBar() {
     std::snprintf(buf, sizeof buf, "NetAnalyzer %s", NETANALYZER_VERSION);
     text(kMuted, buf);
     sep();
+    const ImVec2 lic(x, ty);
+    const bool overLic = ImGui::IsWindowHovered() &&
+                         ImGui::IsMouseHoveringRect(lic, ImVec2(x + ImGui::CalcTextSize("Licencias").x, b.y), false);
+    text(overLic ? kText : kMuted, "Licencias");
+    if (overLic) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        licensesRequested_ |= ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    }
+    sep();
     text(kMuted, collector_.sourceName());
     sep();
     std::snprintf(buf, sizeof buf, "%zu sockets  \xC2\xB7  muestreo %.1f ms  \xC2\xB7  %.0f fps", lastSockets_,
@@ -2939,6 +2949,7 @@ void App::drawModals() {
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
+    drawLicenses();
     drawVtSettings();
     drawRuleEditor();
     drawActionPrompt();
@@ -2948,6 +2959,23 @@ void App::drawModals() {
 void App::applyVtSettings() {
     vt_.configure(settings.vtEnabled && settings.vtKey[0], settings.vtKey, settings.vtPerMinute, settings.vtPerDay);
     intelStale_ = dirty_ = true;
+}
+
+// Licencia de NetAnalyzer y avisos de las bibliotecas que lleva dentro.
+void App::drawLicenses() {
+    if (licensesRequested_) {
+        ImGui::OpenPopup("Licencias");
+        licensesRequested_ = false;
+    }
+    if (!ImGui::BeginPopupModal("Licencias", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    const ImVec2 view = ImGui::GetMainViewport()->WorkSize;
+    ImGui::BeginChild("##licenses", ImVec2(std::min(760 * scale, view.x * 0.85f), view.y * 0.65f));
+    const char* begin = reinterpret_cast<const char*>(kLicenses);
+    ImGui::TextUnformatted(begin, begin + sizeof kLicenses);
+    ImGui::EndChild();
+    if (ImGui::Button("Cerrar", ImVec2(120 * scale, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }
 
 void App::drawVtSettings() {

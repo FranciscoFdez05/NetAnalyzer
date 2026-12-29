@@ -50,6 +50,15 @@ if(WIN32)
   target_sources(NetAnalyzer PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/netanalyzer.rc)
   target_link_libraries(NetAnalyzer PRIVATE dwmapi)  # barra de título oscura
 endif()
+# Licencias dentro del ejecutable: se leen en la ventana "Licencias".
+file(READ ${PROJECT_SOURCE_DIR}/LICENSE LICENSE_HEX HEX)
+file(READ ${PROJECT_SOURCE_DIR}/THIRD-PARTY-NOTICES.txt NOTICES_HEX HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," LICENSES_BYTES "${LICENSE_HEX}0a0a${NOTICES_HEX}")
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/licenses.h
+     CONTENT "static const unsigned char kLicenses[] = {@LICENSES_BYTES@};\n" @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             ${PROJECT_SOURCE_DIR}/LICENSE ${PROJECT_SOURCE_DIR}/THIRD-PARTY-NOTICES.txt)
+target_include_directories(NetAnalyzer PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(NetAnalyzer PRIVATE netanalyzer_core imgui)
 netanalyzer_set_warnings(NetAnalyzer)
 if(MSVC)

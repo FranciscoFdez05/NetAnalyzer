@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 # Única fuente de la versión: título, barra de estado y Propiedades del .exe.
-project(NetAnalyzer VERSION 1.0.0 LANGUAGES C CXX)
+project(NetAnalyzer VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

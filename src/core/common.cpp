@@ -12,6 +12,7 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <windows.h>
 #else
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -235,4 +236,19 @@ bool writeFileAtomic(const std::string& path, const std::string& content) {
     std::error_code ignored;
     std::filesystem::remove(tmp, ignored);
     return false;
+}
+
+std::string readablePath(const std::string& path) {
+#if defined(_WIN32) && !defined(_WIN64)
+    static const std::string windows = [] {
+        BOOL wow = FALSE;
+        char dir[MAX_PATH] = {0};
+        return IsWow64Process(GetCurrentProcess(), &wow) && wow && GetSystemWindowsDirectoryA(dir, MAX_PATH)
+                   ? std::string(dir) : std::string();
+    }();
+    const std::string system = windows + "\\System32\\";
+    if (!windows.empty() && toLower(path.substr(0, system.size())) == toLower(system))
+        return windows + "\\Sysnative\\" + path.substr(system.size());
+#endif
+    return path;
 }
