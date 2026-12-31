@@ -10,7 +10,7 @@
 <h1 align="center">NetAnalyzer</h1>
 
 <p align="center">
-	<a href="https://github.com/FranciscoFdez05/NetAnalyzer/releases/latest"><img src="https://img.shields.io/badge/versi%C3%B3n-1.2.0-3DDC97" alt="Versión 1.2.0" /></a>
+	<a href="https://github.com/FranciscoFdez05/NetAnalyzer/releases/latest"><img src="https://img.shields.io/badge/versi%C3%B3n-1.3.0-3DDC97" alt="Versión 1.3.0" /></a>
 	<a href="https://github.com/FranciscoFdez05/NetAnalyzer/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/FranciscoFdez05/NetAnalyzer/build.yml?branch=main&label=CI&logo=github" alt="Estado del CI" /></a>
 	<a href="LICENSE"><img src="https://img.shields.io/badge/licencia-MIT-blue" alt="Licencia MIT" /></a>
 </p>
@@ -49,6 +49,7 @@ NetAnalyzer muestra en tiempo real qué programas de tu equipo usan la red, a qu
 - **Mira** (Windows): arrástrala hasta una ventana para ver solo las conexiones de ese programa.
 - **Ficha del proceso**: línea de comandos, usuario, permisos, CPU, memoria, quién lo lanzó y sus conexiones.
 - **Cerrar y bloquear** (Windows, como administrador): corta una conexión o bloquea una IP o un programa en el cortafuegos.
+- **Actualizaciones**: avisa si hay una versión nueva en GitHub y la instala cuando se lo pides.
 - Filtro por campos, exportación a CSV, aviso en la barra de tareas si aparece algo malicioso y ajustes que se recuerdan entre sesiones.
 
 La interfaz está solo en español.
@@ -94,7 +95,7 @@ Es un único archivo: descárgalo y ábrelo. Los ajustes se guardan en tu perfil
 Los ejecutables no llevan firma digital, así que Windows SmartScreen puede mostrar una advertencia. Puedes comprobar la descarga con `SHA256SUMS`, que está en la misma página:
 
 ```powershell
-Get-FileHash .\NetAnalyzer-1.2.0-win-x64-setup.exe
+Get-FileHash .\NetAnalyzer-1.3.0-win-x64-setup.exe
 ```
 
 ### Linux: ejecutable
@@ -102,9 +103,15 @@ Get-FileHash .\NetAnalyzer-1.2.0-win-x64-setup.exe
 Necesita OpenGL 3.0 y `libcurl`.
 
 ```sh
-tar -xzf netanalyzer-1.2.0-linux-x64.tar.gz
-./netanalyzer-1.2.0-linux-x64/NetAnalyzer
+tar -xzf netanalyzer-1.3.0-linux-x64.tar.gz
+./netanalyzer-1.3.0-linux-x64/NetAnalyzer
 ```
+
+### Actualizar
+
+Pulsa **Actualizaciones** en la barra de estado: busca la última versión, muestra sus novedades y, si quieres, la descarga, la comprueba y la instala. Los ajustes se conservan. El portable se sustituye en su misma carpeta y conserva el nombre de archivo que tenga, aunque incluya la versión antigua.
+
+Las versiones 1.2.0 y anteriores no tienen esta opción: descarga la nueva a mano una vez.
 
 ### Windows: compilar
 
@@ -280,12 +287,14 @@ Se guardan solos en `%APPDATA%\NetAnalyzer.ini` (Windows) o `~/.config/netanalyz
 | VirusTotal | Desactivado | 4 consultas por minuto y 500 al día, ajustables |
 | Guardar historial | Desactivado | Conservar 7, 30 (por defecto), 90 o 365 días |
 | Avisar de países nuevos | Activado, si hay historial | — |
+| Buscar versiones nuevas | Activado | — |
 
 ### Privacidad
 
 - Las listas negras y la firma digital se comprueban en tu equipo.
 - **Resolver nombres** envía cada IP remota a tu servidor DNS, y **Reputación** consulta por DNS la organización de cada IP pública a [Team Cymru](https://www.team-cymru.com/ip-asn-mapping).
 - **VirusTotal** recibe las IPs públicas y el hash SHA-256 de los ejecutables, solo si lo activas.
+- **Buscar versiones nuevas** consulta GitHub al abrir y cada 24 horas. GitHub ve tu IP y la versión que usas; no se envía nada más.
 - El historial es un archivo SQLite sin cifrar que no sale de tu equipo. No guarda contenido ni páginas visitadas.
 - El **contenido** capturado y las claves TLS no salen de tu equipo. El contenido queda en memoria y solo se escribe si lo guardas; las claves de los programas abiertos desde NetAnalyzer se borran al cerrarlo.
 - La API key se guarda sin cifrar en el archivo de ajustes.
@@ -306,6 +315,8 @@ Se guardan solos en `%APPDATA%\NetAnalyzer.ini` (Windows) o `~/.config/netanalyz
 | Un bloqueo no hace efecto | El cortafuegos de Windows está desactivado, usas otro, o el programa cambió de carpeta al actualizarse |
 | En Linux faltan nombres de procesos | Son de otros usuarios: usa `sudo -E` o `setcap` |
 | VirusTotal muestra "en cola" | El plan gratuito permite 4 consultas por minuto; se irán resolviendo |
+| No se puede actualizar | Falta permiso para escribir en la carpeta del programa: muévelo a otra o descarga la versión a mano |
+| En Linux faltan procesos tras actualizar | Los permisos de `setcap` se pierden al cambiar el ejecutable: vuelve a aplicarlos |
 
 ### Documentación
 

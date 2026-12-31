@@ -18,6 +18,7 @@ Detalle técnico de NetAnalyzer: cómo está hecho, cómo funciona cada parte y 
 - [Contenido y claves TLS](#contenido-y-claves-tls)
 - [Cerrar y bloquear](#cerrar-y-bloquear)
 - [Historial](#historial)
+- [Actualizaciones](#actualizaciones)
 - [Configuración](#configuración)
 - [Archivos y formatos](#archivos-y-formatos)
 - [Compilación](#compilación)
@@ -52,6 +53,7 @@ La interfaz es la dueña de los datos (`Tracker`) y nunca espera a la red ni al 
 | `TrafficMonitor` | Recepción de eventos de red de Windows |
 | `Capture` | Un lector por interfaz de red y otro que busca interfaces nuevas |
 | `Inspector` | Descifra TLS y separa el HTTP de lo capturado |
+| `Updater` | Uno por operación: consulta la última versión o la descarga |
 
 ### Dibujo
 
@@ -100,6 +102,7 @@ NetAnalyzer/
 | `core/httpview.cpp`, `core/inflate.cpp` | HTTP/1.x, HTTP/2 y descompresión |
 | `core/inspector.cpp` | Análisis del contenido en segundo plano |
 | `core/netcontrol.cpp` | Cierre de conexiones y bloqueos: comprobaciones y cola |
+| `core/updater.cpp` | Búsqueda y descarga de versiones nuevas |
 | `core/http.cpp` | HTTPS mínimo: WinHTTP en Windows, libcurl en el resto |
 | `core/sha256.cpp` | SHA-256: BCrypt en Windows, portable en el resto |
 | `core/common.cpp` | Tipos comunes (`Conn`, `IpAddr`) y formato de textos |
@@ -107,6 +110,7 @@ NetAnalyzer/
 | `platform/procinfo_{win,linux,macos}.cpp` | Datos de procesos |
 | `platform/traffic_{win,none}.cpp` | Medición de tráfico |
 | `platform/netcontrol_{win,none}.cpp` | Cierre y cortafuegos |
+| `platform/updater_{win,unix}.cpp` | Instalación de la versión nueva |
 
 ## Captura de conexiones
 
@@ -322,6 +326,25 @@ Está desactivado por defecto porque guarda a qué se conecta el equipo.
 - La pestaña muestra como máximo 20 000 destinos, los más recientes.
 - **Avisar de países nuevos** avisa la primera vez que un programa habla con un país. Empieza un día después de ver el programa por primera vez y solo recuerda lo que siga en el historial.
 
+## Actualizaciones
+
+**Actualizaciones**, en la barra de estado, consulta `releases/latest` en la API de GitHub, que no devuelve borradores ni versiones preliminares. Si la versión es mayor que la instalada, ofrece el archivo que corresponde a este equipo y a su arquitectura:
+
+| Cómo está puesto | Archivo | Qué hace al instalar |
+|---|---|---|
+| Con el instalador de Windows | `setup.exe` | Lo ejecuta sin preguntas en la misma carpeta y vuelve a abrir el programa |
+| Portable de Windows | `portable.exe` | Cambia el `.exe` por el nuevo, con el mismo nombre, y lo abre |
+| Linux | `tar.gz` | Extrae el ejecutable con `tar`, lo sustituye y lo abre |
+| macOS | — | Solo avisa; no se publica ejecutable |
+
+- Se considera instalado si la carpeta del programa es la que anotó el instalador en el registro de Windows.
+- Descargar e instalar son dos pasos, y los dos los inicia el usuario. Lo automático es solo la búsqueda: al abrir y cada 24 horas.
+- El archivo se compara con `SHA256SUMS` al descargarlo y otra vez al instalarlo. Eso detecta descargas dañadas, pero no sustituye a una firma: el hash viene de la misma release, así que la confianza está en GitHub y en HTTPS.
+- La descarga va a `%TEMP%\NetAnalyzer-update` o, en el portable y en Linux, a `<ejecutable>.update`, junto al programa. Se borra al abrir la versión nueva.
+- Si no se puede sustituir el ejecutable, se conserva el actual.
+- En Linux solo se cambia el ejecutable, y se pierden los permisos dados con `setcap`.
+- Si NetAnalyzer se ejecuta como administrador, la versión nueva también se abre así.
+
 ## Configuración
 
 Los ajustes se cambian desde la interfaz y se guardan solos:
@@ -355,6 +378,7 @@ Es un `.ini` de Dear ImGui. Las tablas guardan ahí sus columnas, y NetAnalyzer 
 | `HistoryDays` | `30` | Días que se conserva (de 1 a 3650) |
 | `NewCountry` | `1` | Avisar de países nuevos |
 | `HistoryRange` | `0` | Periodo mostrado: 0 = 24 horas, 1 = 7 días, 2 = 30 días, 3 = todo |
+| `UpdateCheck` | `1` | Buscar versiones nuevas al abrir y cada 24 horas |
 | `KeyLogFile` | vacío | Archivo de claves TLS elegido por el usuario |
 | `Rule` | — | Una línea por regla |
 
@@ -365,6 +389,7 @@ Edítalo con NetAnalyzer cerrado: al salir lo vuelve a escribir.
 | Opción | Efecto |
 |---|---|
 | `--tab=N` | Abre en una pestaña: 0 Conexiones, 1 Hosts / IPs, 2 Procesos, 3 Actividad, 4 Reglas y alertas, 5 Historial, 6 Bloqueos (solo Windows), 7 Contenido |
+| `--updated` | Uso interno: lo pasa el actualizador al abrir la versión recién instalada |
 
 ## Archivos y formatos
 
@@ -453,7 +478,7 @@ En Linux y macOS también se enlaza con la libcurl del sistema.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Son 648 comprobaciones en Windows, sin dependencias ni red. Cubren direcciones, SHA-256, tracker, filtro, reglas, periodicidad, procesos, historial, tráfico, contenido, descifrado de TLS, HTTP, bloqueos, listas negras, veredictos y el recolector real del sistema. No crean reglas en el cortafuegos ni prueban la interfaz.
+Son unas 670 comprobaciones en Windows, sin dependencias ni red. Cubren direcciones, SHA-256, tracker, filtro, reglas, periodicidad, procesos, historial, tráfico, contenido, descifrado de TLS, HTTP, bloqueos, listas negras, veredictos, actualizaciones y el recolector real del sistema. No crean reglas en el cortafuegos ni prueban la interfaz.
 
 Las muestras de TLS de `tests/tls_fixtures.h` se generan con `tests/make_tls_fixtures.py`, y no hace falta repetirlo para compilar.
 

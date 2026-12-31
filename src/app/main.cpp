@@ -298,8 +298,11 @@ void setWindowIcon(GLFWwindow* win) {
 
 int main(int argc, char** argv) {
     int startTab = -1;  // --tab=0..7 abre directamente en esa pestaña
-    for (int i = 1; i < argc; ++i)
+    bool updated = false;  // --updated: lo abre el actualizador tras instalar esta versión
+    for (int i = 1; i < argc; ++i) {
         if (std::strncmp(argv[i], "--tab=", 6) == 0) startTab = std::atoi(argv[i] + 6);
+        else if (std::strcmp(argv[i], "--updated") == 0) updated = true;
+    }
 #ifdef _WIN32
     WSADATA wsa;
     WSAStartup(MAKEWORD(2, 2), &wsa);
@@ -388,11 +391,13 @@ int main(int argc, char** argv) {
     VirusTotal* vt = new VirusTotal();  // mismo motivo: puede haber una petición HTTPS en curso al salir
     Reputation* rep = new Reputation();
     ProcInfo* procInfo = new ProcInfo();
+    Updater* updater = new Updater(updated);
     {
         CollectorThread collector([] { glfwPostEmptyEvent(); });  // despierta la interfaz al llegar datos
         const size_t slash = iniPath.find_last_of("/\\");
         History history((slash == std::string::npos ? "" : iniPath.substr(0, slash + 1)) + "netanalyzer_historial.db");
-        App app(collector, *resolver, *vt, *rep, *procInfo, history);
+        App app(collector, *resolver, *vt, *rep, *procInfo, history, *updater);
+        if (updated) app.notifyUpdated();
         app.scale = layoutScale;
         app.fonts = fonts;
         if (startTab >= 0 && startTab < App::kTabs) app.selectTab(startTab);
@@ -405,6 +410,11 @@ int main(int argc, char** argv) {
         app.onRestartElevated = [win](std::string& err) {
             ImGui::SaveIniSettingsToDisk(ImGui::GetIO().IniFilename);  // la copia nueva los lee al abrirse
             if (restartElevated(err)) glfwSetWindowShouldClose(win, GLFW_TRUE);
+        };
+
+        app.onInstallUpdate = [win, updater](std::string& err) {
+            ImGui::SaveIniSettingsToDisk(ImGui::GetIO().IniFilename);
+            if (updater->install(err)) glfwSetWindowShouldClose(win, GLFW_TRUE);
         };
 
         // Redimensionar o descubrir la ventana obliga a redibujar aunque no haya datos nuevos.

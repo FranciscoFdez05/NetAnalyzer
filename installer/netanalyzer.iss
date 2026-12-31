@@ -65,3 +65,11 @@ Name: "{autodesktop}\{#Name}"; Filename: "{app}\NetAnalyzer.exe"; WorkingDir: "{
 
 [Run]
 Filename: "{app}\NetAnalyzer.exe"; Description: "{cm:LaunchProgram,{#Name}}"; WorkingDir: "{userdocs}"; Flags: nowait postinstall skipifsilent
+; Actualización desde el propio programa (src/platform/updater_win.cpp): al acabar se vuelve a abrir.
+Filename: "{app}\NetAnalyzer.exe"; Parameters: "--updated"; WorkingDir: "{userdocs}"; Flags: nowait skipifnotsilent; Check: Relaunch
+
+[Code]
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;

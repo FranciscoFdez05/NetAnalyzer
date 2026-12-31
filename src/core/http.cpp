@@ -2,6 +2,17 @@
 
 #include "core/common.h"  // NETANALYZER_VERSION
 
+#include <filesystem>
+#include <fstream>
+#include <functional>
+
+namespace {
+// Recibe el cuerpo por trozos; false corta la descarga.
+using Sink = std::function<bool(const char* data, size_t n)>;
+HttpResponse fetch(const std::string& host, const std::string& path, const std::vector<std::string>& headers,
+                   const Sink& sink, bool large);
+}  // namespace
+
 #ifdef _WIN32
 #include <windows.h>
 #include <winhttp.h>
@@ -20,11 +31,9 @@ struct Handle {
 };
 
 std::string lastError(const char* what) { return std::string(what) + " falló (error " + std::to_string(GetLastError()) + ")"; }
-}  // namespace
 
-void httpInit() {}
-
-HttpResponse httpsGet(const std::string& host, const std::string& path, const std::vector<std::string>& headers) {
+HttpResponse fetch(const std::string& host, const std::string& path, const std::vector<std::string>& headers,
+                   const Sink& sink, bool) {
     HttpResponse res;
     Handle session{WinHttpOpen(widen("NetAnalyzer/" NETANALYZER_VERSION).c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
@@ -44,34 +53,29 @@ HttpResponse httpsGet(const std::string& host, const std::string& path, const st
     WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
                         &code, &size, WINHTTP_NO_HEADER_INDEX);
     res.status = int(code);
+    std::vector<char> buf;
     for (;;) {
-        DWORD avail = 0;
+        DWORD avail = 0, read = 0;
         if (!WinHttpQueryDataAvailable(req.h, &avail) || avail == 0) break;
-        const size_t old = res.body.size();
-        res.body.resize(old + avail);
-        DWORD read = 0;
-        if (!WinHttpReadData(req.h, res.body.data() + old, avail, &read)) break;
-        res.body.resize(old + read);
-        if (res.body.size() > 8 * 1024 * 1024) break;  // límite de seguridad
+        buf.resize(avail);
+        if (!WinHttpReadData(req.h, buf.data(), avail, &read) || !sink(buf.data(), read)) break;
     }
     return res;
 }
+}  // namespace
+
+void httpInit() {}
 
 #else
 #include <curl/curl.h>
 
 namespace {
 size_t onData(char* ptr, size_t size, size_t n, void* user) {
-    auto* body = static_cast<std::string*>(user);
-    if (body->size() > 8 * 1024 * 1024) return 0;  // límite de seguridad
-    body->append(ptr, size * n);
-    return size * n;
+    return (*static_cast<const Sink*>(user))(ptr, size * n) ? size * n : 0;
 }
-}  // namespace
 
-void httpInit() { curl_global_init(CURL_GLOBAL_DEFAULT); }
-
-HttpResponse httpsGet(const std::string& host, const std::string& path, const std::vector<std::string>& headers) {
+HttpResponse fetch(const std::string& host, const std::string& path, const std::vector<std::string>& headers,
+                   const Sink& sink, bool large) {
     HttpResponse res;
     CURL* curl = curl_easy_init();
     if (!curl) return {0, {}, "curl_easy_init falló"};
@@ -82,9 +86,23 @@ HttpResponse httpsGet(const std::string& host, const std::string& path, const st
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "NetAnalyzer/" NETANALYZER_VERSION);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, onData);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &res.body);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+    if (large) {  // sin plazo total, pero se abandona si se queda parada
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 100L);
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
+    } else {
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+    }
+    if (headers.empty()) {  // con cabeceras no: curl reenviaría la API key al servidor de destino
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
+#if LIBCURL_VERSION_NUM >= 0x075500
+        curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+#else
+        curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS);
+#endif
+    }
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);  // obligatorio con varios hilos
     const CURLcode rc = curl_easy_perform(curl);
     if (rc == CURLE_OK) {
@@ -98,4 +116,36 @@ HttpResponse httpsGet(const std::string& host, const std::string& path, const st
     curl_easy_cleanup(curl);
     return res;
 }
+}  // namespace
+
+void httpInit() { curl_global_init(CURL_GLOBAL_DEFAULT); }
 #endif
+
+HttpResponse httpsGet(const std::string& host, const std::string& path, const std::vector<std::string>& headers) {
+    std::string body;
+    HttpResponse res = fetch(host, path, headers, [&body](const char* data, size_t n) {
+        body.append(data, n);
+        return body.size() <= 8 * 1024 * 1024;  // límite de seguridad
+    }, false);
+    res.body = std::move(body);
+    return res;
+}
+
+HttpResponse httpsDownload(const std::string& host, const std::string& path, const std::string& file, uint64_t maxBytes,
+                           const std::function<bool(uint64_t done)>& progress) {
+    std::ofstream out(std::filesystem::u8path(file), std::ios::binary | std::ios::trunc);
+    if (!out) return {0, {}, "no se puede escribir en " + file};
+    uint64_t done = 0;
+    std::string error;
+    HttpResponse res = fetch(host, path, {}, [&](const char* data, size_t n) {
+        done += n;
+        if (done > maxBytes) error = "el archivo es mayor de lo esperado";
+        else if (!out.write(data, std::streamsize(n))) error = "no se pudo escribir en el disco";
+        else if (!progress(done)) error = "cancelado";
+        return error.empty();
+    }, true);
+    out.close();
+    if (error.empty() && !out) error = "no se pudo escribir en el disco";
+    if (!error.empty()) return {0, {}, error};
+    return res;
+}

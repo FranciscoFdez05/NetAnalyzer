@@ -26,6 +26,7 @@
 #include "core/rules.h"
 #include "core/tracker.h"
 #include "core/traffic.h"
+#include "core/updater.h"
 #include "core/virustotal.h"
 
 struct ImFont;
@@ -64,11 +65,12 @@ public:
         int historyDays = 30;      // cuánto se conserva
         bool newCountry = true;    // avisar si un programa habla con un país nuevo (con el historial activo)
         int historyRange = 0;      // periodo que se muestra en la pestaña
+        bool updateCheck = true;   // buscar versiones nuevas al abrir y cada 24 h (nunca instala por su cuenta)
         std::string keyFile;       // registro de claves TLS elegido por el usuario
     };
 
     App(CollectorThread& collector, Resolver& resolver, VirusTotal& vt, Reputation& rep, ProcInfo& procInfo,
-        History& history);
+        History& history, Updater& updater);
     ~App();
 
     static constexpr int kTabs = 8;
@@ -77,12 +79,14 @@ public:
     bool needsFrame() const;   // hay datos nuevos que dibujar
     void frame();  // dibuja la interfaz completa
     void selectTab(int tab) { pendingTab_ = tab; }
+    void notifyUpdated() { toast(std::string("Actualizado a la versión ") + NETANALYZER_VERSION); }
 
     Settings settings;
     AppFonts fonts;
     float scale = 1.0f;
     std::function<void()> onAlert;  // aparece una IP o un ejecutable malicioso
     std::function<void(std::string& err)> onRestartElevated;
+    std::function<void(std::string& err)> onInstallUpdate;
 
 private:
     // Lo que se sabe de cada IP y proceso. Se calcula una vez y lo comparten todas las filas (cientos de
@@ -175,6 +179,8 @@ private:
     const std::string& exePath(int pid, const std::string& name);
     void drawVtSettings();
     void drawLicenses();
+    void pollUpdates(double now);
+    void drawUpdates();
     // ---- contenido de las conexiones y ficha de proceso (content.cpp)
     struct TextLine { std::string text; int color; };  // color: índice de kLineColors
     struct TextView {
@@ -244,6 +250,11 @@ private:
     Reputation& rep_;
     ProcInfo& procInfo_;
     History& history_;
+    Updater& updater_;
+    uint64_t lastUpdateGen_ = 0;
+    double updateAsked_ = -1e9;  // última búsqueda automática
+    std::string updateSeen_;     // versión de la que ya se avisó
+    bool updatesRequested_ = false;
     Tracker tracker_;
     uint64_t lastVtGen_ = 0, lastRepGen_ = 0, lastProcGen_ = 0;
     int vtAlerts_ = 0, vtMalicious_ = 0, ruleHits_ = 0;  // sin contar lo silenciado

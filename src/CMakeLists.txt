@@ -21,18 +21,22 @@ add_library(netanalyzer_core STATIC
   core/tls.cpp
   core/tracker.cpp
   core/traffic.cpp
+  core/updater.cpp
   core/virustotal.cpp)
 
 # Recolector de sockets específico de cada SO.
 if(WIN32)
   target_sources(netanalyzer_core PRIVATE platform/collector_win.cpp platform/procinfo_win.cpp
-                                          platform/traffic_win.cpp platform/netcontrol_win.cpp)
+                                          platform/traffic_win.cpp platform/netcontrol_win.cpp
+                                          platform/updater_win.cpp)
 elseif(APPLE)
   target_sources(netanalyzer_core PRIVATE platform/collector_macos.cpp platform/procinfo_macos.cpp
-                                          platform/traffic_none.cpp platform/netcontrol_none.cpp)
+                                          platform/traffic_none.cpp platform/netcontrol_none.cpp
+                                          platform/updater_unix.cpp)
 else()
   target_sources(netanalyzer_core PRIVATE platform/collector_linux.cpp platform/procinfo_linux.cpp
-                                          platform/traffic_none.cpp platform/netcontrol_none.cpp)
+                                          platform/traffic_none.cpp platform/netcontrol_none.cpp
+                                          platform/updater_unix.cpp)
 endif()
 
 # Los includes se escriben relativos a src/: #include "core/common.h"

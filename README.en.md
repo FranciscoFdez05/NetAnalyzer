@@ -10,7 +10,7 @@
 <h1 align="center">NetAnalyzer</h1>
 
 <p align="center">
-	<a href="https://github.com/FranciscoFdez05/NetAnalyzer/releases/latest"><img src="https://img.shields.io/badge/version-1.2.0-3DDC97" alt="Version 1.2.0" /></a>
+	<a href="https://github.com/FranciscoFdez05/NetAnalyzer/releases/latest"><img src="https://img.shields.io/badge/version-1.3.0-3DDC97" alt="Version 1.3.0" /></a>
 	<a href="https://github.com/FranciscoFdez05/NetAnalyzer/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/FranciscoFdez05/NetAnalyzer/build.yml?branch=main&label=CI&logo=github" alt="CI status" /></a>
 	<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></a>
 </p>
@@ -49,6 +49,7 @@ NetAnalyzer shows in real time which programs on your computer use the network, 
 - **Crosshair** (Windows): drag it onto a window to see only that program's connections.
 - **Process card** (*Ficha del proceso*): command line, user, rights, CPU, memory, who launched it and its connections.
 - **Close and block** (Windows, as administrator): drops a connection, or blocks an IP or a program in the firewall.
+- **Updates** (*Actualizaciones*): tells you when there is a new version on GitHub and installs it when you ask.
 - Per-field filtering, CSV export, a taskbar alert when something malicious shows up, and settings remembered between sessions.
 
 The interface is only available in Spanish.
@@ -94,7 +95,7 @@ It is a single file: download it and open it. Settings are stored in your user p
 The executables are not digitally signed, so Windows SmartScreen may show a warning. You can check the download against `SHA256SUMS`, on the same page:
 
 ```powershell
-Get-FileHash .\NetAnalyzer-1.2.0-win-x64-setup.exe
+Get-FileHash .\NetAnalyzer-1.3.0-win-x64-setup.exe
 ```
 
 ### Linux: executable
@@ -102,9 +103,15 @@ Get-FileHash .\NetAnalyzer-1.2.0-win-x64-setup.exe
 It needs OpenGL 3.0 and `libcurl`.
 
 ```sh
-tar -xzf netanalyzer-1.2.0-linux-x64.tar.gz
-./netanalyzer-1.2.0-linux-x64/NetAnalyzer
+tar -xzf netanalyzer-1.3.0-linux-x64.tar.gz
+./netanalyzer-1.3.0-linux-x64/NetAnalyzer
 ```
+
+### Updating
+
+Click **Actualizaciones** in the status bar: it looks for the latest version, shows what is new and, if you want, downloads, checks and installs it. Your settings are kept. The portable version is replaced in its own folder and keeps its file name, even if that name includes the old version.
+
+Versions 1.2.0 and earlier do not have this option: download the new one by hand once.
 
 ### Windows: build
 
@@ -280,12 +287,14 @@ They are saved automatically to `%APPDATA%\NetAnalyzer.ini` (Windows) or `~/.con
 | VirusTotal | Off | 4 lookups per minute and 500 per day, adjustable |
 | Guardar historial (save history) | Off | Keep 7, 30 (default), 90 or 365 days |
 | Avisar de países nuevos (alert on new countries) | On, if history is on | — |
+| Buscar versiones nuevas (look for new versions) | On | — |
 
 ### Privacy
 
 - Blocklists and digital signatures are checked on your computer.
 - **Resolver nombres** sends each remote IP to your DNS server, and **Reputación** asks [Team Cymru](https://www.team-cymru.com/ip-asn-mapping) over DNS for the organization behind each public IP.
 - **VirusTotal** receives public IPs and the SHA-256 hash of executables, only if you turn it on.
+- **Buscar versiones nuevas** (look for new versions) asks GitHub on opening and every 24 hours. GitHub sees your IP and the version you use; nothing else is sent.
 - The history is an unencrypted SQLite file that never leaves your computer. It stores no content or visited pages.
 - Captured **content** and TLS keys never leave your computer. Content stays in memory and is only written if you save it; the keys of programs opened from NetAnalyzer are deleted when it closes.
 - The API key is stored unencrypted in the settings file.
@@ -306,6 +315,8 @@ They are saved automatically to `%APPDATA%\NetAnalyzer.ini` (Windows) or `~/.con
 | A block has no effect | Windows Firewall is off, you use a different one, or the program moved to another folder when it updated |
 | Process names are missing on Linux | They belong to other users: use `sudo -E` or `setcap` |
 | VirusTotal shows "en cola" (queued) | The free plan allows 4 lookups per minute; they will be resolved in turn |
+| It cannot update | The program folder is not writable: move it elsewhere or download the version by hand |
+| On Linux, processes are missing after updating | Permissions granted with `setcap` are lost when the executable changes: apply them again |
 
 ### Documentation
 

@@ -40,6 +40,7 @@
 #include "core/tls.h"
 #include "core/tracker.h"
 #include "core/traffic.h"
+#include "core/updater.h"
 #include "core/virustotal.h"
 #include "tls_fixtures.h"
 
@@ -1168,6 +1169,52 @@ static void testProcCard(int myPid) {
     CHECK(!processCard(0x7ffffff0, "").running);
 }
 
+static void testUpdater() {
+    std::cout << "actualizaciones\n";
+    CHECK(compareVersions("1.10.0", "1.9.9") > 0);
+    CHECK(compareVersions("1.2.0", "1.2.0") == 0);
+    CHECK(compareVersions("1.2.0", "2.0.0") < 0);
+    CHECK(compareVersions("dev", "1.0.0") < 0);
+    CHECK(compareVersions("1.0.0", "") > 0);
+    CHECK(compareVersions("dev", "") == 0);
+
+    const std::string json = R"({"tag_name":"v1.3.0","body":"### Nuevo\r\n- **Uno** con [enlace](https://x.y) y `código`\r\n\r\n### Instalación\r\n- no","assets":[
+        {"name":"NetAnalyzer-1.3.0-win-x64-setup.exe","size":10},{"name":"NetAnalyzer-1.3.0-win-x64-portable.exe","size":20},
+        {"name":"netanalyzer-1.3.0-linux-arm64.tar.gz","size":30}]})";
+    Release r;
+    CHECK(parseRelease(json, PackageKind::Installer, "x64", r));
+    CHECK_EQ(r.version, std::string("1.3.0"));
+    CHECK_EQ(r.tag, std::string("v1.3.0"));
+    CHECK_EQ(r.asset, std::string("NetAnalyzer-1.3.0-win-x64-setup.exe"));
+    CHECK_EQ(r.size, uint64_t(10));
+    CHECK_EQ(r.notes, std::string("Nuevo\n- Uno con enlace y código"));
+    CHECK(parseRelease(json, PackageKind::Portable, "x64", r) && r.size == 20);
+    CHECK(parseRelease(json, PackageKind::Tarball, "arm64", r) && r.size == 30);
+    CHECK(parseRelease(json, PackageKind::Portable, "arm64", r) && r.asset.empty());
+    CHECK(parseRelease(json, PackageKind::None, "x64", r) && r.asset.empty());
+    CHECK(!parseRelease("no es json", PackageKind::Portable, "x64", r));
+    CHECK(!parseRelease("{}", PackageKind::Portable, "x64", r));
+    CHECK(!parseRelease(R"({"tag_name":"v1.3.0/../x"})", PackageKind::Portable, "x64", r));
+
+    const std::string h1(64, 'a'), h2(64, 'B');
+    const std::string sums = h1 + "  uno.exe\n" + h2 + " *dos.exe\ncorto  tres.exe\n";
+    CHECK_EQ(findChecksum(sums, "uno.exe"), h1);
+    CHECK_EQ(findChecksum(sums, "dos.exe"), std::string(64, 'b'));
+    CHECK(findChecksum(sums, "tres.exe").empty() && findChecksum(sums, "no.exe").empty());
+
+    // Una descarga alterada no llega a tocar el programa.
+    const auto dir = std::filesystem::temp_directory_path() / "netanalyzer_test_update";
+    std::filesystem::create_directories(dir);
+    const std::string exe = (dir / "programa").u8string(), fresh = (dir / "nuevo").u8string();
+    CHECK(writeFileAtomic(exe, "actual") && writeFileAtomic(fresh, "alterado"));
+    std::string err, got;
+    CHECK(!applyUpdate(PackageKind::Portable, fresh, h1, exe, dir.u8string(), err));
+    CHECK(!err.empty());
+    { std::ifstream(std::filesystem::u8path(exe)) >> got; }
+    CHECK_EQ(got, std::string("actual"));
+    std::filesystem::remove_all(dir);
+}
+
 int main() {
 #ifdef _WIN32
     WSADATA wsa;
@@ -1192,6 +1239,7 @@ int main() {
     testFlows();
     testTls();
     testHttp();
+    testUpdater();
 #ifdef _WIN32
     testProcCard(int(GetCurrentProcessId()));
 #else

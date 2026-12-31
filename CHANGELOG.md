@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0 — 2026-12-31
+
+### Añadido
+- **Actualizaciones** desde GitHub: en la barra de estado se busca la última versión, se leen sus novedades, se descarga y se instala. Sirve para el instalador, el portable y Linux. La descarga se comprueba con `SHA256SUMS`, y no se descarga ni instala nada sin que lo pidas.
+- Aviso al abrir el programa y cada 24 horas si hay una versión nueva. Para eso consulta la página de versiones en GitHub. Se puede desactivar en la misma ventana.
+- Desde la 1.2.0 o una anterior hay que descargar esta versión a mano; las siguientes ya se pueden instalar desde el programa.
+
 ## 1.2.0 — 2026-12-29
 
 ### Cambiado

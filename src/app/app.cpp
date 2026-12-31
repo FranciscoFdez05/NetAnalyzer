@@ -302,6 +302,7 @@ void settingsReadLine(ImGuiContext*, ImGuiSettingsHandler*, void* entry, const c
     else if (std::sscanf(line, "HistoryDays=%d", &i) == 1) s->historyDays = std::clamp(i, 1, 3650);
     else if (std::sscanf(line, "NewCountry=%d", &i) == 1) s->newCountry = i != 0;
     else if (std::sscanf(line, "HistoryRange=%d", &i) == 1) s->historyRange = std::clamp(i, 0, 3);
+    else if (std::sscanf(line, "UpdateCheck=%d", &i) == 1) s->updateCheck = i != 0;
     else if (std::strncmp(line, "KeyLogFile=", 11) == 0) s->keyFile = line + 11;
     else if (Rule rule; std::strncmp(line, "Rule=", 5) == 0 && Rule::parse(line + 5, rule)) s->rules.push_back(std::move(rule));
 }
@@ -317,6 +318,7 @@ void settingsWriteAll(ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBuffer* b
                  s->vtEnabled, s->vtPerMinute, s->vtPerDay, s->vtKey);
     buf->appendf("Traffic=%d\nHistory=%d\nHistoryDays=%d\nNewCountry=%d\nHistoryRange=%d\n", s->traffic, s->history, s->historyDays,
                  s->newCountry, s->historyRange);
+    buf->appendf("UpdateCheck=%d\n", s->updateCheck);
     if (!s->keyFile.empty()) buf->appendf("KeyLogFile=%s\n", s->keyFile.c_str());
     for (const Rule& rule : s->rules) buf->appendf("Rule=%s\n", rule.serialize().c_str());
     buf->append("\n");
@@ -336,8 +338,10 @@ enum HistCol { YC_Last, YC_First, YC_Proc, YC_Ip, YC_Port, YC_Host, YC_Org, YC_C
 
 }  // namespace
 
-App::App(CollectorThread& collector, Resolver& resolver, VirusTotal& vt, Reputation& rep, ProcInfo& procInfo, History& history)
-    : collector_(collector), resolver_(resolver), vt_(vt), rep_(rep), procInfo_(procInfo), history_(history) {
+App::App(CollectorThread& collector, Resolver& resolver, VirusTotal& vt, Reputation& rep, ProcInfo& procInfo, History& history,
+         Updater& updater)
+    : collector_(collector), resolver_(resolver), vt_(vt), rep_(rep), procInfo_(procInfo), history_(history),
+      updater_(updater) {
     histSort_ = {YC_Last, false};
     connSort_ = {CC_Since, false};
     hostSort_ = {HC_Total, false};
@@ -400,6 +404,7 @@ void App::poll() {
     }
     const uint64_t gen = resolver_.generation();
     const double t = nowSeconds();
+    pollUpdates(t);
     if (std::fabs(t - histFlushed_) > 10) flushHistory();
     if (const uint64_t blockGen = blocker_.generation(); blockGen != lastBlockGen_) {
         lastBlockGen_ = blockGen;
@@ -429,7 +434,7 @@ void App::poll() {
 
 bool App::needsFrame() const {
     return dirty_ || collector_.hasPending() || history_.generation() != lastHistGen_ ||
-           blocker_.generation() != lastBlockGen_ || contentChanged() ||
+           blocker_.generation() != lastBlockGen_ || updater_.generation() != lastUpdateGen_ || contentChanged() ||
            ((resolver_.generation() != lastNameGen_ || vt_.generation() != lastVtGen_ ||
              rep_.generation() != lastRepGen_ || procInfo_.generation() != lastProcGen_) &&
             nowSeconds() - lastNameRebuild_ > 0.5);
@@ -2794,6 +2799,20 @@ void App::drawStatusBar() {
         licensesRequested_ |= ImGui::IsMouseClicked(ImGuiMouseButton_Left);
     }
     sep();
+    const Updater::Status up = updater_.status();
+    if (up.st == Updater::St::Downloading) std::snprintf(buf, sizeof buf, "Descargando %s...", up.release.version.c_str());
+    else if (up.st == Updater::St::Ready) std::snprintf(buf, sizeof buf, "Instalar %s", up.release.version.c_str());
+    else if (up.st == Updater::St::Available) std::snprintf(buf, sizeof buf, "Versión %s disponible", up.release.version.c_str());
+    else std::snprintf(buf, sizeof buf, "Actualizaciones");
+    const bool news = up.st >= Updater::St::Available;
+    const bool overUp = ImGui::IsWindowHovered() &&
+                        ImGui::IsMouseHoveringRect(ImVec2(x, ty), ImVec2(x + ImGui::CalcTextSize(buf).x, b.y), false);
+    text(overUp ? kText : news ? kGreen : kMuted, buf);
+    if (overUp) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        updatesRequested_ |= ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    }
+    sep();
     text(kMuted, collector_.sourceName());
     sep();
     std::snprintf(buf, sizeof buf, "%zu sockets  \xC2\xB7  muestreo %.1f ms  \xC2\xB7  %.0f fps", lastSockets_,
@@ -2873,6 +2892,7 @@ void App::drawModals() {
         ImGui::EndPopup();
     }
     drawLicenses();
+    drawUpdates();
     drawVtSettings();
     drawRuleEditor();
     drawActionPrompt();
@@ -2898,6 +2918,98 @@ void App::drawLicenses() {
     const char* begin = reinterpret_cast<const char*>(kLicenses);
     ImGui::TextUnformatted(begin, begin + sizeof kLicenses);
     ImGui::EndChild();
+    if (ImGui::Button("Cerrar", ImVec2(120 * scale, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
+// ---- actualizaciones
+void App::pollUpdates(double now) {
+    // En poll() y no al arrancar: así también se busca si el programa lleva días abierto o minimizado.
+    if (!firstFrame_ && settings.updateCheck && std::fabs(now - updateAsked_) > 24 * 3600.0) {
+        updateAsked_ = now;
+        updater_.check();
+    }
+    const uint64_t gen = updater_.generation();
+    if (gen == lastUpdateGen_) return;
+    lastUpdateGen_ = gen;
+    const Updater::Status s = updater_.status();
+    if (s.st == Updater::St::Available && s.release.version != updateSeen_) {
+        updateSeen_ = s.release.version;
+        toast("Hay una versión nueva: " + s.release.version);
+    }
+}
+
+void App::drawUpdates() {
+    using St = Updater::St;
+    if (updatesRequested_) {
+        ImGui::OpenPopup("Actualizaciones");
+        updatesRequested_ = false;
+        const Updater::Status s = updater_.status();
+        if (s.st == St::Idle && s.error.empty()) updater_.check();
+    }
+    ImGui::SetNextWindowSize(ImVec2(620 * scale, 0));
+    if (!ImGui::BeginPopupModal("Actualizaciones", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+
+    const Updater::Status s = updater_.status();
+    const Release& r = s.release;
+    const bool newer = s.st == St::Available || s.st == St::Downloading || s.st == St::Ready;
+    const std::string size = fmtBytes(double(r.size));
+
+    ImGui::Text("Versión instalada: %s", NETANALYZER_VERSION);
+    if (s.st == St::Checking) textMuted("Buscando en GitHub...");
+    else if (s.st == St::UpToDate) ImGui::TextColored(kGreen, "Tienes la última versión.");
+    else if (newer) ImGui::TextColored(kGreen, "Versión nueva: %s", r.version.c_str());
+    if (s.checked > 0 && s.st != St::Checking) textMuted(("Última comprobación: " + fmtDateTime(s.checked)).c_str());
+    if (!s.error.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, kVtWarn);
+        ImGui::TextWrapped("No se pudo completar: %s.", s.error.c_str());
+        ImGui::PopStyleColor();
+    }
+
+    if (newer && !r.notes.empty()) {
+        ImGui::Spacing();
+        ImGui::TextUnformatted("Novedades");
+        ImGui::BeginChild("##notes", ImVec2(0, 220 * scale), ImGuiChildFlags_Border);
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextUnformatted(r.notes.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::EndChild();
+    }
+
+    ImGui::Spacing();
+    if (s.st == St::Downloading) {
+        const float part = r.size ? float(double(s.done) / double(r.size)) : 0.0f;
+        ImGui::ProgressBar(part, ImVec2(-130 * scale, 0), (fmtBytes(double(s.done)) + " de " + size).c_str());
+        ImGui::SameLine();
+        if (ImGui::Button("Cancelar", ImVec2(120 * scale, 0))) updater_.cancel();
+    } else if (s.st == St::Ready) {
+        ImGui::TextWrapped("Descargada y comprobada. NetAnalyzer se cerrará y se abrirá ya actualizado; los ajustes se "
+                           "conservan, pero las estadísticas y el contenido capturado en esta sesión se pierden.");
+        if (ImGui::Button("Instalar y reiniciar", ImVec2(200 * scale, 0)) && onInstallUpdate) {
+            std::string err;
+            onInstallUpdate(err);
+        }
+    } else if (s.st == St::Available) {
+        if (r.asset.empty()) ImGui::TextWrapped("No hay un archivo que instalar en este sistema: descárgala o compílala desde GitHub.");
+        else if (ImGui::Button(("Descargar (" + size + ")").c_str(), ImVec2(200 * scale, 0))) updater_.download();
+    } else {
+        ImGui::BeginDisabled(s.st == St::Checking);
+        if (ImGui::Button("Buscar ahora", ImVec2(200 * scale, 0))) updater_.check();
+        ImGui::EndDisabled();
+    }
+
+    ImGui::Separator();
+    if (ImGui::Checkbox("Buscar versiones nuevas al abrir y cada 24 horas", &settings.updateCheck)) {
+        updateAsked_ = nowSeconds();  // al activarlo no busca en el acto: para eso está el botón
+        ImGui::MarkIniSettingsDirty();
+    }
+    ImGui::PushTextWrapPos(0);
+    textMuted("Solo consulta la página de versiones en GitHub. Nunca descarga ni instala nada sin que lo pidas.");
+    ImGui::PopTextWrapPos();
+    ImGui::Spacing();
+    if (ImGui::Button("Ver en GitHub", ImVec2(150 * scale, 0))) openInBrowser(Updater::releasesUrl());
+    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 120 * scale);
     if (ImGui::Button("Cerrar", ImVec2(120 * scale, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
         ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
